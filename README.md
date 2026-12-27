@@ -12,13 +12,13 @@
 把网课钉在笔记上方，把网页里的一段话拖进文档，或把几扇窗口移到外接大屏上。
 
 <p>
-  <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
-    <img src="https://img.shields.io/github/v/release/businiaoyo/paperfly-stage?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=1b2029" alt="最新版本" />
+  <a href="https://github.com/difaandailisi/paperfly-stage/releases/latest">
+    <img src="https://img.shields.io/github/v/release/difaandailisi/paperfly-stage?style=flat-square&label=%E6%9C%AC%E5%88%86%E6%94%AF%E7%89%88%E6%9C%AC&color=1b2029" alt="本分支版本" />
   </a>
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
   <img src="https://img.shields.io/badge/%E6%97%A0%E9%9C%80_Root-%E6%97%A0%E7%BA%BF_ADB_%2F_Shizuku-4b5563?style=flat-square" alt="无需 Root" />
-  <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
-    <img src="https://img.shields.io/github/downloads/businiaoyo/paperfly-stage/total?style=flat-square&label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=2563eb" alt="累计下载" />
+  <a href="https://github.com/difaandailisi/paperfly-stage/releases/latest">
+    <img src="https://img.shields.io/github/downloads/difaandailisi/paperfly-stage/total?style=flat-square&label=%E6%9C%AC%E5%88%86%E6%94%AF%E4%B8%8B%E8%BD%BD&color=2563eb" alt="本分支下载" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square" alt="License: MITNC-1.0" />
@@ -26,7 +26,7 @@
 </p>
 
 <p>
-  <strong><a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">下载最新 Android 安装包</a></strong>
+  <strong><a href="https://github.com/difaandailisi/paperfly-stage/releases/latest">下载本分支安装包（PC 贴靠增强版）</a></strong>
   &nbsp;·&nbsp;
   <a href="#本分支更新pc-多窗口-windows-11-风格贴靠布局">本分支 PC 贴靠布局更新</a>
   &nbsp;·&nbsp;
@@ -97,7 +97,17 @@
 
 自由叠放窗口、**轻点三点**调比例或置顶、四边缩放、三点菜单、平铺/层叠/重载画面，均与更新前一致，未被贴靠布局替代。
 
-### 6. 已验证范围与已知限制
+### 6. 安装与激活（Android 11+ 无需电脑）
+
+安装包见本仓库 [Releases](https://github.com/difaandailisi/paperfly-stage/releases/latest)（`pc-snap-v11`）。可以直接把 APK 传到平板安装并分享给别人，无需电脑：
+
+1. 安装后打开应用，点「开始首次配对」。
+2. 进入「开发者选项 → 无线调试」，开启无线调试并选「使用配对码配对」，保持弹窗打开。
+3. 下拉通知，在激活通知中输入系统显示的 6 位配对码；返回应用点「连接并继续」完成激活。
+
+Android 10 不支持免电脑配对码无线调试，需通过电脑 USB 脚本或已启动的 Shizuku / Root 激活；部分品牌还需开启「USB 调试（安全设置）」。本包为 **debug 签名**，与上游官方发布包签名不同：已安装上游正式版需先卸载再安装（配置不迁移）；本包未配置应用内更新源，不会自动拉取上游安装包。再分发请保留 [LICENSE](LICENSE)（MITNC-1.0）中的版权与 NO CLAUDE 条款。
+
+### 7. 已验证范围与已知限制
 
 - **自动检查**：106 项相关单测全绿，`scripts/check-architecture.py` 架构守卫与公开仓脱敏检查通过。
 - **实机验证**（荣耀平板 MagicPad 3 / Android 17，连续看屏）：拖顶贴靠、Snap Assist 空位补窗、布局选择器顶部居中触发与显示、任务管理器结束进程、手写笔电量直读、托盘菜单与状态显示。
