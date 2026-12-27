@@ -111,12 +111,12 @@ Android 10 不支持免电脑配对码无线调试，需通过电脑 USB 脚本�
 
 - **自动检查**：106 项相关单测全绿，`scripts/check-architecture.py` 架构守卫与公开仓脱敏检查通过。
 - **实机验证**（荣耀平板 MagicPad 3 / Android 17，连续看屏）：拖顶贴靠、Snap Assist 空位补窗、布局选择器顶部居中触发与显示、任务管理器结束进程、手写笔电量直读、托盘菜单与状态显示。
-- **已知限制**：鼠标与触控板坐标偏移未修——AOSP 公开 `input-port-associations.xml` 仅覆盖触摸屏，上游相关 issue 仍 open，公开方案均需系统/Root/ROM 权限，按约定不引入系统层权限。
+- **已知限制**：鼠标与触控板坐标偏移未修——AOSP 公开 `input-port-associations.xml` 仅覆盖触摸屏，系统光标是单例且留在物理屏，而事件经 `setDisplayId` 注入另一套虚拟屏坐标系；ADB/无线调试拿不到官方 `VirtualMouse` 所需的 `signature` 权限与 OEM 角色，公开方案均需系统/Root/ROM 权限，按约定不引入系统层权限。完整根因、官方与第三方说法见上游 [Issue #71](https://github.com/businiaoyo/paperfly-stage/issues/71)（关联 #62/#65/#66）。
 - **未验证**：与上游当前 `dev` 分支的合并兼容性。本分支基于较早的上游快照，若需回到上游，请先读 [Issue #70](https://github.com/businiaoyo/paperfly-stage/issues/70) 与 [AGENTS.md](AGENTS.md) 顶部交接说明。
 
 ## 从 1.x 升级到 2.0.3
 
-**请保留 1.x，直接覆盖安装。** 从 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载新版 APK，打开后选「更新」，按提示重新激活。原有的应用组合和设置会自动迁移。后续只维护 2.x。
+**请保留 1.x，直接覆盖安装。** 从 [本分支 GitHub Releases](https://github.com/difaandailisi/paperfly-stage/releases/latest) 下载新版 APK，打开后选「更新」，按提示重新激活。原有的应用组合和设置会自动迁移。后续只维护 2.x。
 
 > [!WARNING]
 > 2.0 初期可能不够稳定，部分设备上可能出现闪退、显示或输入异常、激活失败等问题。请先保存手头的工作。若每天依赖工作台办公或上课，建议暂缓升级。1.x 无法读取升级后的配置。早期独立测试包（包名以 `.v2` 结尾）的数据不会自动合并。
@@ -269,7 +269,7 @@ Dock 可按需隐藏或自动收起，所有常用开关（「侧栏保持活跃
 
 ## 3 步快速上手
 
-1. 在 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载并安装最新的 `OpenWorkbench-*-public-debug.apk`。
+1. 在 [本分支 GitHub Releases](https://github.com/difaandailisi/paperfly-stage/releases/latest) 下载并安装最新的 `app-debug.apk`。
 2. **Android 11 及以上**可在激活页点「开始首次配对」，进入「开发者选项 → 无线调试 → 使用配对码配对设备」，在配对通知中输入 6 位配对码。**Android 10** 请使用 USB 或 Shizuku。
 3. 连接成功后，添加应用或打开已保存的组合。更新应用、重启设备后，按提示重新激活。
 
