@@ -1,5 +1,52 @@
 # 开放工作台开发约定
 
+> [!IMPORTANT]
+> **本分支交接说明（2026-12-27 · PC 多窗口 Windows 11 风格扩展）**：本仓库是 `difaandailisi/paperfly-stage` 的公开 fork 分支 `feat/pc-desktop-snap`，基于上游 2.0 的较早源码快照增量开发，**尚未与上游当前 `dev` / `main` 对齐**。原作者后续不再维护本分支，任何 AI 或开发者接手时请先读本节，再读下方上游原始约定。上游功能建议与许可确认见 [Issue #70](https://github.com/businiaoyo/paperfly-stage/issues/70)。
+
+## 本分支定位与接手入口
+
+- **目标**：在 `WorkspaceMode.PC_DESKTOP` 上增量实现 Windows 11 风格贴靠布局、任务栏与任务管理器，**不重做 PC 模式、不改其它工作台、不破坏原有交互**。
+- **基线**：较早上游 2.0 快照 + 13 个修改文件 + 21 个新增文件（共 34 个文件），脱敏单提交 `0425c99`。
+- **上游协作规则**（来自 `businiaoyo/paperfly-stage` Issue #32 / #53 / #37）：**PR 前先提 Issue**；获作者认可后基于上游 `dev` 切特性分支；小步 PR + 测试；作者会逐条审查架构边界与性能开销。本分支目前仅作参考实现，未与上游合并。
+- **许可注意**：上游 LICENSE 为 MITNC-1.0（NO CLAUDE），第 2 条排除 Anthropic 及其关联实体与自动化系统（含 Claude / Claude Code）。向任何上游贡献前须确认许可接受度；本 fork 的公开 hosting 与独立使用遵循 MIT 条款及第 2(c) 条。
+
+## 单一事实源与不可变设计不变量
+
+1. `model/SnapTemplate.java`：九种贴靠模板的槽位表是唯一槽位定义；`DesktopSession` 的 `slotBounds()` / `setSnappedBounds()` 只从它派生，禁止在 View 或 Controller 里另写一套坐标。
+2. `DesktopSnapTrigger.java`：`inTopCenterZone()` / `reservesTopCenter()` / `topBarOrigin()` 是顶部居中几何的唯一来源。`CENTER_HALF_FRACTION = 0.16f`（窗口中心 ±16%，即 34%–66% 触发；顶部带 24dp，不侵占左右 1/6 的三分屏与四象限）。**"顶部居中"指触发区和选择器显示都在屏幕顶部居中，不是屏幕中央。**
+3. `DesktopSnapOverlay.java`：非模态瞬态浮层，禁止改回 `WorkbenchDialog` / `HostModalSurface` 全屏压暗；`ACTION_DOWN` 立即 `dismiss(); return false;`，不得吞掉下一次手势（曾导致断触）。
+4. `DesktopTaskbarLayout.java` / `DesktopTaskbarAlignment.java`：任务栏左/居中对齐、状态区、托盘预算、固定控件统一走共享纯几何公式，禁止左右两套不对称计算。
+5. `DesktopStatusPreferences.java`：左下状态（桌面就绪/窗数、功耗温度、实时网速）拼接的唯一配置入口，全关时只留迷你微软图标；禁止在 `DesktopTaskbar` 中另拼字符串。
+6. `WorkbenchService.java` / `IWorkbenchService.aidl`：特权进程仅暴露受限白名单 `desktopProcessSnapshot()`、`desktopForceStop(packageName,userId)`；**禁止在宿主 App 进程直接跑 `top` / `ps`（`/proc` 隔离导致只看到 2 个进程），也禁止开放任意命令执行**。
+7. `DesktopPencilBattery.java`：手写笔电量按需直读标准 BLE GATT Battery Service `0x180F` / Battery Level `0x2A19`，成功缓存 60s、失败 15s 不重试、3s 超时、读完 `disconnect() + close()`；`BATTERY_PENDING` 不算有效电量；排除 `Magic-Pencil 2 Mouse` 误判为手写笔。系统蓝牙栈未透传电量，不要退回 `getBatteryLevel()`。
+8. `StageActivity.java`：匿名 Host 回调必须显式转发 `StageActivity.this.dismissSnapOverlay()`，禁止无参同名自递归（曾引发 `StackOverflowError` 闪退回系统桌面）；`connect()` 断连先自动重激活再 `leave()`；`remove(AppWindow)` 经 `DesktopClosePolicy`。
+
+## 本分支文件地图（相对上游的 34 个文件）
+
+- **贴靠核心**：`model/SnapTemplate.java`、`DesktopSnapTrigger.java`、`DesktopSnapOverlay.java`、`DesktopSnapAssist.java`、`DesktopSnapLayoutPicker.java`、`DesktopSnapPreferences.java`、`DesktopSession.java`、`DesktopModeController.java`
+- **任务栏与托盘**：`DesktopTaskbar.java`、`DesktopTaskbarLayout.java`、`DesktopTaskbarAlignment.java`、`DesktopStatusPreferences.java`、`DesktopTrayMenu.java`、`DesktopTrayPopover.java`、`DesktopTrayDevices.java`、`DesktopDeviceInventory.java`、`DesktopPencilBattery.java`、`WorkbenchIcon.java`
+- **关闭与任务管理**：`DesktopClosePolicy.java`、`LiveTaskTermination.java`、`DesktopTaskManager.java`、`DesktopTaskManagerPanel.java`、`IWorkbenchService.aidl`、`WorkbenchService.java`、`AndroidManifest.xml`（新增 `BLUETOOTH_CONNECT`）
+- **防回归**：`scripts/check-architecture.py`（新增单一开始入口、共享布局公式、托盘禁模态、顶部居中几何、禁宿主进程跑 `top`、状态拼接走统一配置、GATT UUID/超时/释放、无参同名自递归守卫）、`DesktopSessionTest`、`DesktopModeControllerTest`、`DesktopSnapTriggerTest`、`DesktopClosePolicyTest`、`DesktopTaskbarLayoutTest`、`DesktopDeviceInventoryTest`、`DesktopTaskManagerTest`、`DesktopStatusPreferencesTest`
+
+## 保留的原交互与已知限制
+
+- **保留**：自由叠放、轻点三点调比例/置顶、四边缩放、三点菜单、平铺/层叠/重载画面。术语是"轻点三点"，不是"长按/点击三指"。
+- **已否决 / 不修**：鼠标与触控板坐标偏移（AOSP 公开 `input-port-associations.xml` 仅触摸屏，上游及公开 issue #65/#66/#62 全 open，第三方方案需系统/Root/ROM 权限），按约定不修；不要为此在本分支引入系统层权限。
+- **已验证**：106 项相关单测全绿、架构守卫通过；实机（荣耀平板 MagicPad 3，Android 17）连续操作验证了拖顶贴靠、Snap Assist、空位补窗、顶部居中触发与显示、任务管理器结束进程、手写笔电量直读。
+- **未验证**：与上游当前 `dev` 的合并兼容性。
+
+## 接手后的推荐工作流程（Shift Left）
+
+1. 先跑 `python3 scripts/check-architecture.py` 与 `:app:testDebugUnitTest`；本分支架构守卫已把上述不变量编码为自动检查，任何改动先让它拦截。
+2. 改几何或触发区必须同时改 `DesktopSnapTrigger`、`DesktopSnapLayoutPicker` 与对应单测，并实机连续看屏确认顶部居中、左右对称、不侵占四象限与三分屏。
+3. 改任务栏对齐或状态拼接必须走 `DesktopTaskbarLayout` / `DesktopStatusPreferences` 的共享公式，禁止复制出第二套几何或文案。
+4. 公开仓提交前执行脱敏检查（无序列号、内网 IP、本机绝对路径、令牌、未脱敏截图），保持 `public_hygiene.py` 通过。
+5. 若需回到上游：先在上游 Issue #70 确认作者态度与许可，再基于上游当前 `dev` 逐文件移植、拆成小 PR、补全单测与拟真测试记录，不要在旧基线上直接发 PR。
+
+---
+
+以下为上游原始开发约定，仍然适用；与本分支交接说明冲突时以本分支交接说明为准。
+
 本项目要持续扩展工作台组合、侧栏样式、背景、比例、桌面快捷方式和多应用卡片。修改前阅读 `docs/architecture.md` 与对应验证记录；优先保证可持续开发。
 
 首次接手先读 [Agent 开发交接手册](docs/agent-handoff.md)，其中包含源码入口、已确认交互、回归排查、现场保全和发布流程。手册中的版本与设备状态带日期，不能替代本轮核实。
