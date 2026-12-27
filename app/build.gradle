@@ -1,0 +1,98 @@
+plugins { id 'com.android.application' }
+
+def rawUpdateOrigin = providers.gradleProperty('workbenchUpdateOrigin').orElse('').get().trim()
+def updateOrigin = ''
+def cleartextUpdateHost = ''
+if (rawUpdateOrigin) {
+    def parsedOrigin = new java.net.URI(rawUpdateOrigin)
+    def scheme = parsedOrigin.scheme ? parsedOrigin.scheme.toLowerCase(java.util.Locale.ROOT) : ''
+    def path = parsedOrigin.rawPath ?: ''
+    def port = parsedOrigin.port
+    if (!['http', 'https'].contains(scheme)
+            || !parsedOrigin.host
+            || parsedOrigin.rawUserInfo != null
+            || parsedOrigin.rawQuery != null
+            || parsedOrigin.rawFragment != null
+            || (path && path != '/')
+            || (port != -1 && (port < 1 || port > 65535))) {
+        throw new GradleException("Invalid workbenchUpdateOrigin (expected http(s)://host[:port]): ${rawUpdateOrigin}")
+    }
+    updateOrigin = rawUpdateOrigin.replaceAll('/+$', '')
+    if (scheme == 'http') {
+        if (!(parsedOrigin.host ==~ /[A-Za-z0-9.-]+/)) {
+            throw new GradleException("Unsupported cleartext update host (IPv6 literals not supported): ${parsedOrigin.host}")
+        }
+        cleartextUpdateHost = parsedOrigin.host
+    }
+}
+def generatedNetSecResDir = layout.buildDirectory.dir('generated/res/networkSecurityConfig')
+
+android {
+    namespace 'cn.paperfly.workbench'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'cn.paperfly.workbench'
+        minSdk 29
+        targetSdk 34
+        versionCode 145
+        versionName '2.0.3'
+        buildConfigField 'String', 'UPDATE_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin)
+        manifestPlaceholders = [
+            workbenchUpdateOrigin: updateOrigin,
+            workbenchNetworkSecurityConfig: cleartextUpdateHost ? '@xml/network_security_config_local' : '@xml/network_security_config',
+        ]
+    }
+    sourceSets {
+        main {
+            res.srcDir(generatedNetSecResDir)
+        }
+    }
+    buildFeatures { aidl true; buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        release { minifyEnabled false }
+    }
+}
+
+def generateLocalNetworkSecurityConfig = tasks.register('generateLocalNetworkSecurityConfig') {
+    inputs.property('cleartextUpdateHost', cleartextUpdateHost)
+    outputs.dir(generatedNetSecResDir)
+    doLast {
+        def outDir = generatedNetSecResDir.get().asFile
+        def xmlFile = new File(outDir, 'xml/network_security_config_local.xml')
+        if (cleartextUpdateHost) {
+            xmlFile.parentFile.mkdirs()
+            xmlFile.setText("""<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">${cleartextUpdateHost}</domain>
+    </domain-config>
+</network-security-config>
+""", 'UTF-8')
+        } else if (xmlFile.exists()) {
+            xmlFile.delete()
+        }
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn(generateLocalNetworkSecurityConfig)
+}
+
+dependencies {
+    compileOnly project(':hidden-api-stubs')
+    implementation project(':wireless-adb')
+    implementation 'org.bouncycastle:bcpkix-jdk15to18:1.84'
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    // Match the provider's runtime annotation version on javac's compile classpath.
+    //noinspection GradleDependency
+    compileOnly 'androidx.annotation:annotation:1.3.0'
+    testImplementation 'junit:junit:4.13.2'
+    // JVM implementation of Android's org.json API, only for persistence/migration tests.
+    testImplementation 'org.json:json:20240303'
+}

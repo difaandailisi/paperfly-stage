@@ -1,0 +1,55 @@
+package cn.paperfly.workbench;
+
+/** Per-app display compatibility, independent of card geometry, storage and shell privileges. */
+final class WindowCanvasPolicy {
+    private WindowCanvasPolicy(){}
+
+    // Insets and the first layout must not trigger a rotation capture.
+    static boolean axesFlipped(int oldWidth,int oldHeight,int width,int height){
+        return oldWidth>0&&oldHeight>0&&width>0&&height>0
+                &&(oldWidth<oldHeight&&width>height||oldWidth>oldHeight&&width<height);
+    }
+
+    // An app opening in fullscreen can start at its eventual primary size. An existing rail
+    // display keeps its canvas until the selection settles, even across fullscreen toggles.
+    static boolean useFullscreenCanvas(boolean fullscreen,boolean primary,boolean parallel,
+                                       int displayId,boolean requested,boolean willLoad){
+        return fullscreen&&(primary||(!parallel&&displayId<0&&!requested&&willLoad));
+    }
+
+    /** A deferred resize belongs to one live window. Replan from current bounds after IME dismissal. */
+    static final class ImeResize {
+        private boolean pending;
+        void defer(){pending=true;}
+        void clear(){pending=false;}
+        boolean needsProbe(){return pending;}
+        boolean ready(boolean known,boolean visible){return pending&&known&&!visible;}
+    }
+
+    static boolean awaitFrame(boolean fullscreenToggle,boolean sceneResize,boolean ready,
+                              boolean requested,boolean attached){
+        return awaitFrame(fullscreenToggle,sceneResize,false,ready,requested,attached);
+    }
+    static boolean awaitFrame(boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize,
+                              boolean ready,boolean requested,boolean attached){
+        return (fullscreenToggle||sceneResize||interactiveResize)&&ready&&requested&&attached;
+    }
+    /**
+     * Full-scene orientation resizes roll back logical dimensions when any window fails;
+     * fullscreen toggles, scene resizes, and interactive split/parallel resizes handle failures
+     * per window so succeeding windows keep their frame fence and deferred-interaction cleanup.
+     */
+    static boolean shouldRollbackBatchOnPartialFailure(
+            boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize){
+        return !fullscreenToggle&&!sceneResize&&!interactiveResize;
+    }
+    static CanvasSize resolve(String manufacturer,String component,CanvasSize pane,int width,int height,int density){
+        if(requiresNativeCanvas(manufacturer,component)&&width>=320&&height>=320&&width<=3200&&height<=3200&&density>=100&&density<=640)
+            return CanvasSize.nativeDisplay(width,height,density);
+        return pane;
+    }
+    static boolean requiresNativeCanvas(String manufacturer,String component){
+        // Honor's WeChat embedding must keep native coordinates across every presentation change.
+        return "HONOR".equalsIgnoreCase(manufacturer)&&component!=null&&component.startsWith("com.tencent.mm/");
+    }
+}

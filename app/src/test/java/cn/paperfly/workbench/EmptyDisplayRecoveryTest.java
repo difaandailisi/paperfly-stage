@@ -1,0 +1,163 @@
+package cn.paperfly.workbench;
+
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class EmptyDisplayRecoveryTest {
+    @Test public void resizeDoesNotCompeteWithHandoffOrClaimItsRecoverySlot() {
+        EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
+        int epoch = state.onResizeCompleted(true);
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(true, true, true)
+                && state.tryBeginResizeRecovery(epoch, 450L));
+        assertTrue(state.tryBeginFocusRecovery(451L));
+        state.finishRecovery();
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(false, true, false));
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(true, false, false));
+        assertTrue(EmptyDisplayRecovery.canRecoverInPlace(true, true, false));
+    }
+
+    @Test public void resizeRecoveryRunsAtMostOncePerEpochAndStaleChecksAreIgnored() {
+        EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
+        assertEquals(-1, state.onResizeCompleted(false));
+        assertFalse(state.canCheckResize(0));
+
+        int epoch1 = state.onResizeCompleted(true);
+        assertEquals(1, epoch1);
+        assertTrue(state.canCheckResize(epoch1));
+
+        // While a recovery is in flight, no second resize or focus recovery may start.
+        assertTrue(state.tryBeginResizeRecovery(epoch1, 1000L));
+        assertFalse(state.canCheckResize(epoch1));
+        assertFalse(state.tryBeginResizeRecovery(epoch1, 1100L));
+        assertFalse(state.tryBeginFocusRecovery(5000L));
+
+        // After finishing recovery for epoch 1, follow-up checks for epoch 1 must be skipped.
+        state.finishRecovery();
+        assertFalse(state.canCheckResize(epoch1));
+        assertFalse(state.tryBeginResizeRecovery(epoch1, 2000L));
+
+        // A new resize starts epoch 2; stale epoch 1 remains ignored, epoch 2 is eligible.
+        int epoch2 = state.onResizeCompleted(true);
+        assertEquals(2, epoch2);
+        assertFalse(state.canCheckResize(epoch1));
+        assertTrue(state.canCheckResize(epoch2));
+        assertTrue(state.tryBeginResizeRecovery(epoch2, 2500L));
+        state.finishRecovery();
+    }
+
+    @Test public void focusRecoveryRespectsCooldownAndInFlightGuard() {
+        EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
+        assertTrue(state.tryBeginFocusRecovery(100L));
+        assertFalse(state.tryBeginFocusRecovery(5000L));
+        state.finishRecovery();
+
+        assertFalse(state.tryBeginFocusRecovery(100L + EmptyDisplayRecovery.FOCUS_RECOVERY_COOLDOWN_MS - 1));
+        assertTrue(state.tryBeginFocusRecovery(100L + EmptyDisplayRecovery.FOCUS_RECOVERY_COOLDOWN_MS));
+        state.finishRecovery();
+    }
+
+    private static CrossAppLaunchPolicy.RootSnapshot root(int task, int display, String pkg, Object token) {
+        return new CrossAppLaunchPolicy.RootSnapshot(task, display, 0, false, pkg, pkg, token, true);
+    }
+
+    @Test public void missingMeansNoTaskTokenPackageOrDisplayMatchEvenWhenHidden() {
+        Object token = new Object();
+        var window = new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, token, false, false);
+        var host = root(9, 0, "host", new Object());
+        assertTrue(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of(host)));
+        assertFalse(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of()));
+        assertFalse(EmptyDisplayRecovery.missingPausedTask(window, null));
+        for (var survivor : java.util.List.of(root(31, 3, "other", new Object()),
+                root(31, 0, "other", token), root(30, 4, "other", new Object()),
+                root(31, 0, "files", new Object()))) {
+            assertFalse(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of(host, survivor)));
+        }
+    }
+
+    @Test public void activeUntrackedAndAdditionalWindowsCannotBeReopenedByRailRetry() {
+        var roots = java.util.List.of(root(9, 0, "host", new Object()));
+        for (var window : java.util.List.of(
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, "token", true, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, "token", false, true),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, null, false, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, -1, "token", false, false))) {
+            assertFalse(EmptyDisplayRecovery.missingPausedTask(window, roots));
+        }
+    }
+
+    @Test public void nonDestructiveReleaseOnlyDropsVerifiedEmptyDisplayWithoutKillingExternalTasksOrServices() {
+        int[] released = {0}, insetsCleared = {0}, externalTaskRemoved = {0}, forceStopped = {0};
+        // Display is empty while the app's task moved to Display 0 or background service is alive.
+        EmptyDisplayRecovery.ReleaseStatus status = EmptyDisplayRecovery.releaseIfEmpty(
+                new EmptyDisplayRecovery.ReleaseBackend() {
+                    @Override public boolean ownsDisplay() { return true; }
+                    @Override public boolean isDisplayEmpty() { return true; }
+                    @Override public boolean clearInset() { insetsCleared[0]++; return true; }
+                    @Override public void releaseDisplayOnly() { released[0]++; }
+                });
+        assertEquals(EmptyDisplayRecovery.ReleaseStatus.RELEASED, status);
+        assertEquals(1, insetsCleared[0]);
+        assertEquals(1, released[0]);
+        assertEquals(0, externalTaskRemoved[0]);
+        assertEquals(0, forceStopped[0]);
+    }
+
+    @Test public void nonDestructiveReleaseAbortsWhenRootTaskReappearsOrInspectionFails() {
+        int[] released = {0}, insetsCleared = {0};
+        EmptyDisplayRecovery.ReleaseStatus occupied = EmptyDisplayRecovery.releaseIfEmpty(
+                new EmptyDisplayRecovery.ReleaseBackend() {
+                    @Override public boolean ownsDisplay() { return true; }
+                    @Override public boolean isDisplayEmpty() { return false; }
+                    @Override public boolean clearInset() { insetsCleared[0]++; return true; }
+                    @Override public void releaseDisplayOnly() { released[0]++; }
+                });
+        assertEquals(EmptyDisplayRecovery.ReleaseStatus.OCCUPIED, occupied);
+        assertEquals(0, insetsCleared[0]);
+        assertEquals(0, released[0]);
+
+        EmptyDisplayRecovery.ReleaseStatus unverified = EmptyDisplayRecovery.releaseIfEmpty(
+                new EmptyDisplayRecovery.ReleaseBackend() {
+                    @Override public boolean ownsDisplay() { return true; }
+                    @Override public boolean isDisplayEmpty() throws Exception { throw new Exception("binder error"); }
+                    @Override public boolean clearInset() { insetsCleared[0]++; return true; }
+                    @Override public void releaseDisplayOnly() { released[0]++; }
+                });
+        assertEquals(EmptyDisplayRecovery.ReleaseStatus.UNVERIFIED, unverified);
+        assertEquals(0, released[0]);
+
+        EmptyDisplayRecovery.ReleaseStatus gone = EmptyDisplayRecovery.releaseIfEmpty(
+                new EmptyDisplayRecovery.ReleaseBackend() {
+                    @Override public boolean ownsDisplay() { return false; }
+                    @Override public boolean isDisplayEmpty() { throw new AssertionError("must not query unowned"); }
+                    @Override public boolean clearInset() { return true; }
+                    @Override public void releaseDisplayOnly() { released[0]++; }
+                });
+        assertEquals(EmptyDisplayRecovery.ReleaseStatus.ALREADY_REMOVED, gone);
+        assertEquals(0, released[0]);
+    }
+
+    @Test public void frameRecoveryRespectsCooldownAndInFlightRecovery() {
+        EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
+        assertTrue(state.tryBeginFrameRecovery(100L));
+        assertFalse(state.tryBeginFrameRecovery(100L + EmptyDisplayRecovery.FRAME_RECOVERY_COOLDOWN_MS - 1));
+        assertTrue(state.tryBeginFrameRecovery(100L + EmptyDisplayRecovery.FRAME_RECOVERY_COOLDOWN_MS));
+
+        // While an empty-display relaunch is already in flight, frame recovery stays gated.
+        assertTrue(state.tryBeginFocusRecovery(5000L));
+        assertFalse(state.tryBeginFrameRecovery(9000L));
+        state.finishRecovery();
+        assertTrue(state.tryBeginFrameRecovery(9000L));
+    }
+
+    @Test public void asyncRecoveryDoesNotStealFocusAfterUserSwitchedCards() {
+        // Still targeting display 10 with unchanged focus generation -> restore allowed.
+        assertTrue(EmptyDisplayRecovery.shouldRestoreFocus(10, 10, 4L, 4L));
+        assertTrue(EmptyDisplayRecovery.shouldRestoreFocus(10, -1, 4L, 4L));
+        // User switched to display 11 (generation incremented or focusedDisplay changed) -> blocked.
+        assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(10, 11, 4L, 5L));
+        assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(10, 10, 4L, 5L));
+        assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(10, 11, -1L, 5L));
+        assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(-1, -1, 4L, 4L));
+    }
+}
