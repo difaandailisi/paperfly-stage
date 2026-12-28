@@ -69,6 +69,8 @@ final class DesktopModeController implements StageModeController {
         default void desktopMenu(Window window, View anchor) {}
         default void rememberRatio(Window window) {}
         default void snapLayoutPicker(Window window, View anchor, boolean horizontal) {}
+        /** True only while the non-modal snap surface is actually visible. */
+        default boolean snapPickerShowing() { return false; }
         default boolean snapPickerEnabled() { return true; }
         default void snapTopBar(boolean visible) {}
         default void dismissSnapOverlay() {}
@@ -304,10 +306,9 @@ final class DesktopModeController implements StageModeController {
         host.dismissSnapOverlay();
     }
 
-    /** Called when the non-modal snap surface is dismissed so caption long-press can fire again. */
-    void resetPickerShown() {
+    /** Called when the non-modal snap surface is dismissed so caption top bars clear. */
+    void resetSnapTopBar() {
         for (int i = 0, n = frameList.size(); i < n; i++) {
-            frameList.get(i).pickerShown = false;
             frameList.get(i).setTopBar(false);
         }
     }
@@ -515,7 +516,6 @@ final class DesktopModeController implements StageModeController {
         private long lastTap;
         private int slop;
         private DesktopSession.Snap snapBefore = DesktopSession.Snap.NONE;
-        private boolean pickerShown;
         private boolean topBarShown;
         private final Runnable maxLongPress;
         private float veilAlpha;
@@ -526,8 +526,7 @@ final class DesktopModeController implements StageModeController {
             super(context);
             this.window = window;
             maxLongPress = () -> {
-                if (pressed != this || pickerShown || window.minimized) return;
-                pickerShown = true;
+                if (pressed != this || host.snapPickerShowing() || window.minimized) return;
                 hit = Hit.NONE;
                 invalidate();
                 host.snapLayoutPicker(window, this, false);
@@ -596,7 +595,6 @@ final class DesktopModeController implements StageModeController {
             hit = Hit.NONE;
             resizeEdges = DesktopSession.EDGE_NONE;
             lastTap = 0;
-            pickerShown = false;
             setTopBar(false);
             invalidate();
         }
@@ -680,7 +678,6 @@ final class DesktopModeController implements StageModeController {
                 pressed = this;
                 hit = target;
                 snapBefore = desktop.snapped(window);
-                pickerShown = false;
                 // A stale topBarShown from a previous unchosen picker would skip
                 // host.snapTopBar(true) on the next drag and reuse the old target.
                 setTopBar(false);
@@ -705,7 +702,7 @@ final class DesktopModeController implements StageModeController {
             float dx = x - startX, dy = y - startY;
             boolean dragged = dx * dx + dy * dy > slop * slop;
             if (dragged && hit == Hit.MAXIMIZE) removeCallbacks(maxLongPress);
-            if (pickerShown) return true;
+            if (host.snapPickerShowing()) return true;
             if (dragged && !desktop.moving()) {
                 lastTap = 0;
                 if (hit == Hit.MOVE || hit == Hit.MENU) {

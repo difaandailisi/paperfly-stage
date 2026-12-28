@@ -228,6 +228,15 @@ intervals = [int(m) for m in re.findall(r'postDelayed\(this::refresh,\s*(\d+)\)'
 if not intervals or min(intervals) < 2000:
     errors.append('DesktopTaskManagerPanel.java: privileged process sampling must not poll faster than 2000ms')
 
+# Snap picker visibility must have a single source of truth: the actual overlay.
+# A mirrored boolean in Frame could be left set when showSnapLayoutPicker bails out,
+# swallowing ACTION_UP and leaving pressed != null until the process is restarted.
+controller_code = sources.get(Path('DesktopModeController.java'), '')
+if re.search(r'\bpickerShown\b', controller_code):
+    errors.append('DesktopModeController.java: snap picker visibility must query host.snapPickerShowing(), not a mirrored boolean')
+if 'snapPickerShowing()' not in controller_code:
+    errors.append('DesktopModeController.java: host.snapPickerShowing() contract missing')
+
 from public_hygiene import check_repo as check_public_hygiene
 errors.extend(check_public_hygiene(Path(__file__).resolve().parents[1]))
 

@@ -409,6 +409,7 @@ public final class StageActivity extends Activity {
     private long lastStatusRx=-1,lastStatusTx=-1,lastStatusNetworkAt=0;
     private final Runnable statusNetworkTick=this::sampleStatusNetwork;
     private DesktopTrayPopover desktopTrayPopover;
+    private boolean desktopBluetoothToggleRejected;
     private DesktopPencilBattery desktopPencilBattery;
     private boolean desktopSnapPickerEnabled=true,desktopSnapEdgeZonesEnabled=true;
     private PowerOverlayView powerOverlay;
@@ -1056,7 +1057,8 @@ public final class StageActivity extends Activity {
             public void snapLayoutPicker(DesktopSession.Window target,View anchor,boolean horizontal){
                 showSnapLayoutPicker(target,horizontal);
             }
-            public boolean snapPickerEnabled(){return desktopSnapPickerEnabled;}
+            public boolean snapPickerShowing(){return desktopSnapOverlay!=null&&desktopSnapOverlay.isShowing();}
+            public boolean snapPickerEnabled(){return desktop.pickerEnabled();}
             public String taskbarAlignment(){return desktopTaskbarAlignment;}
             public void trayMenu(DesktopTrayMenu.Kind kind,View anchor){showDesktopTrayMenu(kind,anchor);}
             public void snapTopBar(boolean visible){showSnapTopBar(visible);}
@@ -1123,12 +1125,12 @@ public final class StageActivity extends Activity {
         });
         registerModeController(desktopController);
         desktopSnapOverlay=new DesktopSnapOverlay(scene.getContext(),()->{
-            if(desktopController!=null)desktopController.resetPickerShown();
+            if(desktopController!=null)desktopController.resetSnapTopBar();
         });
         scene.addView(desktopSnapOverlay,new FrameLayout.LayoutParams(-1,-1));
         desktopPencilBattery=new DesktopPencilBattery();
         desktopTrayPopover=new DesktopTrayPopover(scene.getContext(),new DesktopTrayPopover.Actions(){
-            @Override public void onToggleBluetooth(){toggleDesktopBluetooth();}
+            @Override public Runnable toggleBluetooth(){return desktopBluetoothToggle();}
             @Override public void onOpenBluetoothSettings(){
                 try{startActivity(new android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));}
                 catch(Exception ignored){notice("无法打开系统蓝牙设置");}
@@ -4606,12 +4608,14 @@ public final class StageActivity extends Activity {
         menu.row(WorkbenchIcon.Kind.APPEARANCE,"桌面设置","快捷方式、图标与标题栏",true,false,this::showDesktopAppearance);
         LinearLayout snapGroup=menu.settingsGroup("贴靠功能",desktopResolutionTag());
         WorkbenchUi.section(snapGroup,"四向贴靠、三分屏与布局选择器按当前屏幕分辨率动态计算，非固定尺寸");
+        boolean snapAvailable=desktop.snapEntryEnabled();
+        String unavailableHint="当前屏幕空间不足，需更宽的窗口或横屏";
         menu.switchRowLive(snapGroup,WorkbenchIcon.Kind.LAYOUT_GRID,"布局选择器",
-                "把窗口拖到顶部居中显示布局条，最大化键长按显示九宫格",
-                desktopSnapPickerEnabled,true,this::setDesktopSnapPickerEnabled);
+                snapAvailable?"把窗口拖到顶部居中显示布局条，最大化键长按显示九宫格":unavailableHint,
+                desktopSnapPickerEnabled,snapAvailable,true,null,null,this::setDesktopSnapPickerEnabled);
         menu.switchRowLive(snapGroup,WorkbenchIcon.Kind.SPLIT,"三分屏 / 四象限",
-                "拖到顶边或左右边触发边缘贴靠",
-                desktopSnapEdgeZonesEnabled,true,this::setDesktopSnapEdgeZonesEnabled);
+                snapAvailable?"拖到顶边或左右边触发边缘贴靠":unavailableHint,
+                desktopSnapEdgeZonesEnabled,snapAvailable,true,null,null,this::setDesktopSnapEdgeZonesEnabled);
         menu.row(WorkbenchIcon.Kind.MEMORY,"任务管理器","进程 / 性能 / 详细信息，可结束任务",true,false,this::showDesktopTaskManager);
         menu.row(WorkbenchIcon.Kind.DOCK,"任务栏图标对齐",DesktopTaskbarAlignment.label(desktopTaskbarAlignment),true,false,this::showDesktopTaskbarAlignmentPicker);
         menu.row(WorkbenchIcon.Kind.LIVE,"任务栏状态显示",desktopStatusOptions.summary(),true,false,this::showDesktopStatusMenu);
@@ -4683,7 +4687,9 @@ public final class StageActivity extends Activity {
         long rx=android.net.TrafficStats.getTotalRxBytes();
         long tx=android.net.TrafficStats.getTotalTxBytes();
         long now=SystemClock.uptimeMillis();
-        String speed="";
+        // Show a zero rate on the first tick instead of an empty line, so enabling
+        // the network option never looks like a dead switch for the first second.
+        String speed=DesktopStatusPreferences.formatSpeed(0f,0f);
         if(lastStatusNetworkAt>0&&now>lastStatusNetworkAt
                 &&rx>=0&&lastStatusRx>=0&&tx>=0&&lastStatusTx>=0){
             float seconds=(now-lastStatusNetworkAt)/1000f;
@@ -4732,20 +4738,44 @@ public final class StageActivity extends Activity {
             });
         });
     }
+    private Runnable desktopBluetoothToggle(){
+        if(!cn.paperfly.workbench.model.DesktopBluetoothTogglePolicy.canOfferToggle(
+                android.os.Build.VERSION.SDK_INT,
+                checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADMIN)
+                        ==android.content.pm.PackageManager.PERMISSION_GRANTED,
+                checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED")
+                        ==android.content.pm.PackageManager.PERMISSION_GRANTED,
+                desktopBluetoothToggleRejected))return null;
+        return this::toggleDesktopBluetooth;
+    }
     private void toggleDesktopBluetooth(){
-        if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+        if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADMIN)
                 !=android.content.pm.PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},REQUEST_DESKTOP_BLUETOOTH);
+            desktopBluetoothToggleRejected=true;
+            notice("无法切换蓝牙，请到系统蓝牙设置中操作");
+            refreshDesktopTrayDevices();
             return;
         }
         try{
             android.bluetooth.BluetoothManager bm=getSystemService(android.bluetooth.BluetoothManager.class);
             android.bluetooth.BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
-            if(adapter==null){notice("设备不支持蓝牙");return;}
+            if(adapter==null){
+                desktopBluetoothToggleRejected=true;
+                notice("设备不支持蓝牙");
+                refreshDesktopTrayDevices();
+                return;
+            }
             boolean ok=adapter.isEnabled()?adapter.disable():adapter.enable();
-            if(!ok)notice("系统拒绝切换蓝牙，请到蓝牙设置中操作");
-            else refreshDesktopTrayDevices();
-        }catch(RuntimeException ignored){notice("无法切换蓝牙，请到系统蓝牙设置中操作");}
+            if(!ok){
+                desktopBluetoothToggleRejected=true;
+                notice("系统拒绝切换蓝牙，请到蓝牙设置中操作");
+            }
+            refreshDesktopTrayDevices();
+        }catch(RuntimeException ignored){
+            desktopBluetoothToggleRejected=true;
+            notice("无法切换蓝牙，请到系统蓝牙设置中操作");
+            refreshDesktopTrayDevices();
+        }
     }
     private void showDesktopTaskManager(){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
@@ -15726,7 +15756,7 @@ public final class StageActivity extends Activity {
         if(desktopSnapOverlay!=null)desktopSnapOverlay.dismiss();
     }
     private void showSnapLayoutPicker(DesktopSession.Window target,boolean horizontal){
-        if(!desktopSnapPickerEnabled||desktopSnapOverlay==null||target==null||!desktopMode()
+        if(!desktop.pickerEnabled()||desktopSnapOverlay==null||target==null||!desktopMode()
                 ||ending||paused||switchingDefinition
                 ||target.minimized||desktop.get(target.id)!=target)return;
         AppWindow w=byWindowId(target.id);
