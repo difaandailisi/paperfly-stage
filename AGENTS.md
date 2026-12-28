@@ -1,12 +1,12 @@
 # 开放工作台开发约定
 
 > [!IMPORTANT]
-> **本分支交接说明（2026-12-27 · PC 多窗口 Windows 11 风格扩展）**：本仓库是 `difaandailisi/paperfly-stage` 的公开 fork 分支 `feat/pc-desktop-snap`，基于上游 2.0 的较早源码快照增量开发，**尚未与上游当前 `dev` / `main` 对齐**。原作者后续不再维护本分支，任何 AI 或开发者接手时请先读本节，再读下方上游原始约定。上游功能建议与许可确认见 [Issue #70](https://github.com/businiaoyo/paperfly-stage/issues/70)。
+> **本分支交接说明（2026-12-28 · 已合并上游 2.1.0 + PC 多窗口 Windows 11 风格扩展）**：本仓库是 `difaandailisi/paperfly-stage` 的公开 fork 分支 `feat/pc-desktop-snap`，已完整合并上游 2.1.0（含外接大屏 `DesktopMouse` / `MousePointer` 等全部功能）并保留全部 PC 贴靠、任务栏、任务管理器与动态设备托盘增强。原作者后续不再维护本分支，任何 AI 或开发者接手时请先读本节，再读下方上游原始约定。上游功能建议与许可确认见 [Issue #70](https://github.com/businiaoyo/paperfly-stage/issues/70)。
 
 ## 本分支定位与接手入口
 
-- **目标**：在 `WorkspaceMode.PC_DESKTOP` 上增量实现 Windows 11 风格贴靠布局、任务栏与任务管理器，**不重做 PC 模式、不改其它工作台、不破坏原有交互**。
-- **基线**：较早上游 2.0 快照 + 13 个修改文件 + 21 个新增文件（共 34 个文件），脱敏单提交 `0425c99`。
+- **目标**：在 `WorkspaceMode.PC_DESKTOP` 上增量实现 Windows 11 风格贴靠布局、任务栏与任务管理器，**不重做 PC 模式、不改其它工作台、不破坏原有交互**；同时同步上游 2.1.0 的所有功能与修复。
+- **基线**：上游 2.1.0 完整源码 + 13 个修改文件 + 21 个新增文件（三方合并，9 个重叠文件已逐处解冲突）；上游 2.1.0 的 `DesktopMouse` / `MousePointer` / `ExternalCursorOverlay` 等外接大屏链路全部保留。
 - **上游协作规则**（来自 `businiaoyo/paperfly-stage` Issue #32 / #53 / #37）：**PR 前先提 Issue**；获作者认可后基于上游 `dev` 切特性分支；小步 PR + 测试；作者会逐条审查架构边界与性能开销。本分支目前仅作参考实现，未与上游合并。
 - **许可注意**：上游 LICENSE 为 MITNC-1.0（NO CLAUDE），第 2 条排除 Anthropic 及其关联实体与自动化系统（含 Claude / Claude Code）。向任何上游贡献前须确认许可接受度；本 fork 的公开 hosting 与独立使用遵循 MIT 条款及第 2(c) 条。
 
@@ -17,23 +17,24 @@
 3. `DesktopSnapOverlay.java`：非模态瞬态浮层，禁止改回 `WorkbenchDialog` / `HostModalSurface` 全屏压暗；`ACTION_DOWN` 立即 `dismiss(); return false;`，不得吞掉下一次手势（曾导致断触）。
 4. `DesktopTaskbarLayout.java` / `DesktopTaskbarAlignment.java`：任务栏左/居中对齐、状态区、托盘预算、固定控件统一走共享纯几何公式，禁止左右两套不对称计算。
 5. `DesktopStatusPreferences.java`：左下状态（桌面就绪/窗数、功耗温度、实时网速）拼接的唯一配置入口，全关时只留迷你微软图标；禁止在 `DesktopTaskbar` 中另拼字符串。
-6. `WorkbenchService.java` / `IWorkbenchService.aidl`：特权进程仅暴露受限白名单 `desktopProcessSnapshot()`、`desktopForceStop(packageName,userId)`；**禁止在宿主 App 进程直接跑 `top` / `ps`（`/proc` 隔离导致只看到 2 个进程），也禁止开放任意命令执行**。
-7. `DesktopPencilBattery.java`：手写笔电量按需直读标准 BLE GATT Battery Service `0x180F` / Battery Level `0x2A19`，成功缓存 60s、失败 15s 不重试、3s 超时、读完 `disconnect() + close()`；`BATTERY_PENDING` 不算有效电量；排除 `Magic-Pencil 2 Mouse` 误判为手写笔。系统蓝牙栈未透传电量，不要退回 `getBatteryLevel()`。
+6. `WorkbenchService.java` / `IWorkbenchService.aidl`：特权进程仅暴露受限白名单 `desktopProcessSnapshot() = 60`、`desktopForceStop(packageName,userId) = 61`，两个方法均须 `checkCaller()`，强停须校验包名正则、禁止自身包与 `userId >= 0`；**禁止在宿主 App 进程直接跑 `top` / `ps`（`/proc` 隔离导致只看到 2 个进程），也禁止开放任意命令执行**。任务管理器仅在面板打开时于 worker 线程节流采样（2500ms），绘制/触控热路径禁止同步 IPC 或磁盘读。
+7. `DesktopPencilBattery.java`：手写笔电量按需直读标准 BLE GATT Battery Service `0x180F` / Battery Level `0x2A19`，成功缓存 60s、失败 15s 不重试、3s 超时、读完 `disconnect() + close()`；`BATTERY_PENDING` 不算有效电量；排除 `Magic-Pencil 2 Mouse` 误判为手写笔。系统蓝牙栈未透传电量，不要退回 `getBatteryLevel()`。**只对已连接设备发起 GATT 读取**，缓存窗口与失败退避由纯函数 `isCacheFresh` / `shouldRetryRead` 决定并配拟真时间线测试。
 8. `StageActivity.java`：匿名 Host 回调必须显式转发 `StageActivity.this.dismissSnapOverlay()`，禁止无参同名自递归（曾引发 `StackOverflowError` 闪退回系统桌面）；`connect()` 断连先自动重激活再 `leave()`；`remove(AppWindow)` 经 `DesktopClosePolicy`。
+9. `DesktopDeviceInventory.java`：右下角蓝牙与鼠标合并为**单一动态托盘按钮**；图标选择 `trayIcon(bluetoothEnabled, devices)` 与设备分类 `deviceKind(...)` 是唯一纯函数来源，优先级固定为 **手写笔 > 蓝牙键盘 > 鼠标 > 蓝牙**（仅统计已连接设备，蓝牙关闭或未连接则显示蓝牙）。`Device` 构造时经 `trayIconForKind` 一次性派生类型化 `TrayIcon`，优先级由显式 `priority()` 比较，禁止在优先级逻辑里解析中文文案。新增设备类型必须同时补 `WorkbenchIcon`、`DesktopTaskbar.iconForTray/labelForTray` 与单测，禁止在 `DesktopTaskbar` 中另写分类或优先级判断。`BLUETOOTH_CONNECT` 权限被拒时 `onRequestPermissionsResult` 须提示并刷新托盘；GATT 异步回调不得写回旧 `snapshot`，须重读实时状态。
 
 ## 本分支文件地图（相对上游的 34 个文件）
 
 - **贴靠核心**：`model/SnapTemplate.java`、`DesktopSnapTrigger.java`、`DesktopSnapOverlay.java`、`DesktopSnapAssist.java`、`DesktopSnapLayoutPicker.java`、`DesktopSnapPreferences.java`、`DesktopSession.java`、`DesktopModeController.java`
 - **任务栏与托盘**：`DesktopTaskbar.java`、`DesktopTaskbarLayout.java`、`DesktopTaskbarAlignment.java`、`DesktopStatusPreferences.java`、`DesktopTrayMenu.java`、`DesktopTrayPopover.java`、`DesktopTrayDevices.java`、`DesktopDeviceInventory.java`、`DesktopPencilBattery.java`、`WorkbenchIcon.java`
 - **关闭与任务管理**：`DesktopClosePolicy.java`、`LiveTaskTermination.java`、`DesktopTaskManager.java`、`DesktopTaskManagerPanel.java`、`IWorkbenchService.aidl`、`WorkbenchService.java`、`AndroidManifest.xml`（新增 `BLUETOOTH_CONNECT`）
-- **防回归**：`scripts/check-architecture.py`（新增单一开始入口、共享布局公式、托盘禁模态、顶部居中几何、禁宿主进程跑 `top`、状态拼接走统一配置、GATT UUID/超时/释放、无参同名自递归守卫）、`DesktopSessionTest`、`DesktopModeControllerTest`、`DesktopSnapTriggerTest`、`DesktopClosePolicyTest`、`DesktopTaskbarLayoutTest`、`DesktopDeviceInventoryTest`、`DesktopTaskManagerTest`、`DesktopStatusPreferencesTest`
+- **防回归**：`scripts/check-architecture.py`（新增单一开始入口、共享布局公式、托盘禁模态、顶部居中几何、禁宿主进程跑 `top`、状态拼接走统一配置、GATT UUID/超时/释放、无参同名自递归守卫，以及 `BLUETOOTH_CONNECT` 权限降级、Shizuku 白名单固定事务号与鉴权、热路径禁同步 IPC/轮询节流、类型化图标优先级、拒绝后刷新与禁陈旧快照写回守卫）、`DesktopTrayEvidenceTest`（2152 项单测全绿，其中 7 项拟真证据覆盖实机设备名分类、权限拒绝降级、白名单契约、GATT 缓存/退避时间线与热路径预算）、`DesktopSessionTest`、`DesktopModeControllerTest`、`DesktopSnapTriggerTest`、`DesktopClosePolicyTest`、`DesktopTaskbarLayoutTest`、`DesktopDeviceInventoryTest`、`DesktopTaskManagerTest`、`DesktopStatusPreferencesTest`
 
 ## 保留的原交互与已知限制
 
 - **保留**：自由叠放、轻点三点调比例/置顶、四边缩放、三点菜单、平铺/层叠/重载画面。术语是"轻点三点"，不是"长按/点击三指"。
 - **已否决 / 不修**：鼠标与触控板坐标偏移（AOSP 公开 `input-port-associations.xml` 仅触摸屏，系统光标是单例且留在物理屏，事件却经 `setDisplayId` 注入另一套虚拟屏坐标系；官方 `VirtualMouse` 需 `signature` 权限与 OEM 角色，ADB 不可得，第三方根治方案需系统/Root/ROM），按约定不修；不要为此在本分支引入系统层权限。完整根因、官方与第三方说法及权限边界见上游 [Issue #71](https://github.com/businiaoyo/paperfly-stage/issues/71)（关联 #62/#65/#66）。
-- **已验证**：106 项相关单测全绿、架构守卫通过；实机（荣耀平板 MagicPad 3，Android 17）连续操作验证了拖顶贴靠、Snap Assist、空位补窗、顶部居中触发与显示、任务管理器结束进程、手写笔电量直读。
-- **未验证**：与上游当前 `dev` 的合并兼容性。
+- **已验证**：相关单测全绿、架构守卫通过；实机（荣耀平板 MagicPad 3，Android 17）连续操作验证了拖顶贴靠、Snap Assist、空位补窗、顶部居中触发与显示、任务管理器结束进程、手写笔电量直读。
+- **已同步**：上游 2.1.0（含外接大屏 `DesktopMouse` 鼠标修复）；`dev` 分支若后续有新提交，需再次对比合并。
 
 ## 接手后的推荐工作流程（Shift Left）
 
@@ -107,6 +108,11 @@
 - 动态操作要连续看屏或回看短录屏、连续帧，不能只看首尾截图、代码、日志或断言。发现变形、闪烁、误触、入口难找等问题，**当场告诉用户操作、现象和影响**，即使只出现一次或最终操作成功也要反馈。
 - 交付时单列拟真测试结果，没看到的部分标明未验证。以下自动检查和专项回归仍按原要求执行，分开记录。
 
+### 评估与改动边界（防越界红线）
+
+- 用户要求**评估 / 判断 / 确定要不要修**时，只输出证据与结论，**不修改源码、不构建、不覆盖安装**。同一条消息里即使同时出现"打吧 / 推一下"等授权词，只要末尾带质疑（如"你确定这样是对的吗"）或已取得否定该假设的反证，一律视为**待确认评估**，先给出判断并等用户单独明确确认后再动手。
+- 任何会覆盖平板上已装包的动作前，先把当前 APK 备份到 `.runtime/`，并记录 sha256；回退时直接重装备份包并核对哈希，保证源码与设备包一致。
+
 ### 自动检查、专项回归与现场保全
 
 - 必跑 `python3 scripts/check-architecture.py`、`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`；模型/存储修改验证迁移、稳定身份、已保存组合隔离、损坏/未来版本保护、失败重试。
@@ -122,6 +128,11 @@
 - 代码改动在通过 `python3 scripts/check-architecture.py`（含公开仓防泄露检查）、`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`（以及必要实机验证与独立审阅）后，由 Agent **主动完成本地 commit**（仅暂存本任务涉及的文件，禁止 `git add -A` 混入无关改动）。
 - **合入 `dev` 后自动推送开发分支**：当特性/修复分支验收通过并成功合入本地 `dev`（且 `dev` 已通过上述全部自动检查及 `python3 scripts/public_hygiene.py --rev-range origin/dev..dev` 历史审计）后，由 Agent **自动执行快进推送 `git push origin dev`**（仅推送源码分支，不打包、不打 tag、不创建 Release，严禁 `--force`；若因另一台设备已有新提交导致非快进拒绝，停止推送并提示用户先 `git pull --rebase` 处理分歧）。未合入 `dev` 的特性分支，除非用户明确要求，不自动推送。
 - 独立分支的临时验证记录与流水证据留存在 `.runtime/`（不进 git）；需要保留的公开说明写明脱敏后的型号/系统与验证结论，避免多分支并行修改 `docs/agent-handoff.md` 顶部导致合并冲突，`agent-handoff.md` 摘要在合入 `dev` 时统一补齐。
+
+## 官方 Android 包与本地发布环境
+
+- 用户要求发布正式版时，先按 [公开渠道发布说明](docs/github-update.md) 核对版本与签名，再从干净的 `main` 执行 `python3 scripts/build_official.py package`。只上传该次校验通过的产物。普通 `assembleDebug`、候选包和 NAS 构建不得直接作为公开正式包上传。
+- 同一 Git 仓库的各工作区使用 `check` 预检或 `candidate` 联调，自动从主工作区读取本机发布配置。若缺失配置、签名不符或成品渠道有误，先修正本机环境，不得用新密钥、空地址或其他渠道绕过。不要提交配置、打印管理凭据或复制密钥到工作区。打包本身不执行上传。
 
 ## 独立代码审阅
 

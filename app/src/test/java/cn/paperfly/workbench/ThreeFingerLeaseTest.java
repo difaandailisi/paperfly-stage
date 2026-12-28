@@ -212,6 +212,10 @@ public class ThreeFingerLeaseTest {
     }
 
     @Test public void malformedRecoveryFilesAndOverlappingHelpersCannotClaimTheSwitch() throws Exception {
+        // Windows enforces mandatory file locks; reading a journal held by another
+        // channel is only valid under POSIX advisory locks (Android/Linux CI).
+        org.junit.Assume.assumeFalse(System.getProperty("os.name", "")
+                .toLowerCase(java.util.Locale.ROOT).contains("win"));
         Path path = tmp.getRoot().toPath().resolve("marker");
         ThreeFingerJournal first = new ThreeFingerJournal(path);
         assertFalse(first.pending());

@@ -57,6 +57,7 @@ final class DesktopTaskbar extends FrameLayout {
 
     interface Actions {
         void onStart();
+        void onWorkspaceMenu();
         void onAdd();
         void onArrange();
         void onSelectTask(String id);
@@ -71,7 +72,8 @@ final class DesktopTaskbar extends FrameLayout {
     private final LinearLayout leftZone, centerZone, rightZone, row, trayPill, notifications, clockBox;
     private final HorizontalScrollView scroll;
     private final View addButton, arrangeButton, separator, showDesktopSliver;
-    private final View trayBluetooth, trayInput;
+    private final ImageButton trayDevice;
+    private DesktopDeviceInventory.TrayIcon trayIcon = DesktopDeviceInventory.TrayIcon.BLUETOOTH;
     private boolean compactControls;
     private boolean alignLeft;
     private int timeWidth;
@@ -131,6 +133,7 @@ final class DesktopTaskbar extends FrameLayout {
         leftZone.setFocusable(true);
         leftZone.setContentDescription("开始菜单，" + countText + "，点击打开");
         leftZone.setOnClickListener(v -> actions.onStart());
+        leftZone.setOnLongClickListener(v -> { actions.onWorkspaceMenu(); return true; });
 
         leftZone.addView(new MiniStartGlyph(context),
                 new LinearLayout.LayoutParams(miniLogoW, miniLogoH));
@@ -180,12 +183,9 @@ final class DesktopTaskbar extends FrameLayout {
 
         trayPill = panelButton(SystemPanel.QUICK_SETTINGS);
 
-        trayBluetooth = trayGlyphButton(WorkbenchIcon.Kind.BLUETOOTH, "蓝牙设备",
-                v -> actions.onTrayMenu(DesktopTrayMenu.Kind.BLUETOOTH, v));
-        trayPill.addView(trayBluetooth, new LinearLayout.LayoutParams(dp(22), dp(20)));
-        trayInput = trayGlyphButton(WorkbenchIcon.Kind.MOUSE, "键鼠与外设",
-                v -> actions.onTrayMenu(DesktopTrayMenu.Kind.INPUT_DEVICES, v));
-        trayPill.addView(trayInput, new LinearLayout.LayoutParams(dp(22), dp(20)));
+        trayDevice = trayGlyphButton(WorkbenchIcon.Kind.BLUETOOTH, "蓝牙与外设",
+                v -> actions.onTrayMenu(DesktopTrayMenu.Kind.DEVICES, v));
+        trayPill.addView(trayDevice, new LinearLayout.LayoutParams(dp(22), dp(20)));
 
         statusGlyphs = new StatusGlyphs(context);
         trayPill.addView(statusGlyphs, new LinearLayout.LayoutParams(dp(38), dp(20)));
@@ -292,10 +292,36 @@ final class DesktopTaskbar extends FrameLayout {
         return button;
     }
 
-    void setTrayDeviceState(boolean bluetoothEnabled, int battery) {
-        trayBluetooth.setAlpha(bluetoothEnabled ? 1f : .45f);
-        trayBluetooth.setContentDescription("蓝牙设备，" + (bluetoothEnabled ? "已开启" : "已关闭")
+    void setTrayDeviceState(boolean bluetoothEnabled, int battery, DesktopDeviceInventory.TrayIcon icon) {
+        DesktopDeviceInventory.TrayIcon next = icon == null ? DesktopDeviceInventory.TrayIcon.BLUETOOTH : icon;
+        if (next != trayIcon) {
+            trayIcon = next;
+            trayDevice.setImageDrawable(new WorkbenchIcon(iconForTray(next), WorkbenchUi.INK));
+        }
+        trayDevice.setAlpha(bluetoothEnabled ? 1f : .45f);
+        trayDevice.setContentDescription(labelForTray(next) + "，" + (bluetoothEnabled ? "蓝牙已开启" : "蓝牙已关闭")
                 + (battery >= 0 ? "，已连接设备电量 " + battery + "%" : "") + "，点击查看设备");
+        trayDevice.setTooltipText(labelForTray(next));
+    }
+
+    static WorkbenchIcon.Kind iconForTray(DesktopDeviceInventory.TrayIcon icon) {
+        if (icon == null) return WorkbenchIcon.Kind.BLUETOOTH;
+        switch (icon) {
+            case STYLUS: return WorkbenchIcon.Kind.STYLUS;
+            case KEYBOARD: return WorkbenchIcon.Kind.BLUETOOTH_KEYBOARD;
+            case MOUSE: return WorkbenchIcon.Kind.MOUSE;
+            default: return WorkbenchIcon.Kind.BLUETOOTH;
+        }
+    }
+
+    static String labelForTray(DesktopDeviceInventory.TrayIcon icon) {
+        if (icon == null) return "蓝牙与外设";
+        switch (icon) {
+            case STYLUS: return "手写笔与外设";
+            case KEYBOARD: return "蓝牙键盘与外设";
+            case MOUSE: return "鼠标与外设";
+            default: return "蓝牙与外设";
+        }
     }
 
     void setTrayActive(boolean active) {
@@ -712,6 +738,10 @@ final class DesktopTaskbar extends FrameLayout {
 
         MiniStartGlyph(Context context) {
             super(context);
+            setBackground(WorkbenchUi.touch(context, 0, 7));
+            setFocusable(true);
+            setContentDescription("开始菜单");
+            setTooltipText("开始 · 长按打开工作台菜单");
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 

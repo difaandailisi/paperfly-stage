@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -27,6 +28,8 @@ import java.util.UUID;
  * close the GATT client immediately and cache the result so repeated menu opens
  * do not keep stealing the stylus from the system HID connection.
  */
+/** BLUETOOTH_CONNECT is checked before connecting; async GATT calls also guard SecurityException. */
+@SuppressLint("MissingPermission")
 final class DesktopPencilBattery {
     static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     static final UUID BATTERY_LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
@@ -51,13 +54,27 @@ final class DesktopPencilBattery {
     private Listener pendingListener;
     private Runnable timeout;
 
+    /** Pure cache-window decision so the real timeline can be tested without Android runtime. */
+    static boolean isCacheFresh(long atMs, long nowMs) {
+        return nowMs - atMs <= HIT_CACHE_MS;
+    }
+
+    /** Backs off failed GATT reads for MISS_CACHE_MS to avoid stealing the stylus repeatedly. */
+    static boolean shouldRetryRead(String address, long nowMs) {
+        if (address == null || address.isEmpty()) return false;
+        synchronized (CACHE) {
+            Entry entry = CACHE.get(address);
+            return entry == null || nowMs - entry.atMs >= MISS_CACHE_MS;
+        }
+    }
+
     /** Last known good battery within the cache window, else BATTERY_UNKNOWN. */
     static int cached(String address) {
         if (address == null || address.isEmpty()) return DesktopDeviceInventory.BATTERY_UNKNOWN;
         synchronized (CACHE) {
             Entry entry = CACHE.get(address);
             if (entry == null || entry.level < 0) return DesktopDeviceInventory.BATTERY_UNKNOWN;
-            if (System.currentTimeMillis() - entry.atMs > HIT_CACHE_MS) {
+            if (!isCacheFresh(entry.atMs, System.currentTimeMillis())) {
                 CACHE.remove(address);
                 return DesktopDeviceInventory.BATTERY_UNKNOWN;
             }
@@ -79,10 +96,7 @@ final class DesktopPencilBattery {
             main.post(() -> listener.onBattery(address, cached));
             return;
         }
-        synchronized (CACHE) {
-            Entry entry = CACHE.get(address);
-            if (entry != null && System.currentTimeMillis() - entry.atMs < MISS_CACHE_MS) return;
-        }
+        if (!shouldRetryRead(address, System.currentTimeMillis())) return;
         if (active != null) return;
         if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 != PackageManager.PERMISSION_GRANTED) return;
@@ -110,7 +124,11 @@ final class DesktopPencilBattery {
         @Override public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             if (gatt != active) return;
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                gatt.discoverServices();
+                try {
+                    gatt.discoverServices();
+                } catch (SecurityException ignored) {
+                    finish(DesktopDeviceInventory.BATTERY_UNKNOWN);
+                }
             } else {
                 finish(DesktopDeviceInventory.BATTERY_UNKNOWN);
             }
@@ -124,7 +142,11 @@ final class DesktopPencilBattery {
             }
             BluetoothGattService battery = gatt.getService(BATTERY_SERVICE);
             BluetoothGattCharacteristic level = battery == null ? null : battery.getCharacteristic(BATTERY_LEVEL);
-            if (level == null || !gatt.readCharacteristic(level)) {
+            try {
+                if (level == null || !gatt.readCharacteristic(level)) {
+                    finish(DesktopDeviceInventory.BATTERY_UNKNOWN);
+                }
+            } catch (SecurityException ignored) {
                 finish(DesktopDeviceInventory.BATTERY_UNKNOWN);
             }
         }

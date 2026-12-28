@@ -48,6 +48,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private final int ownerUid;
     private final StageEngine stageEngine;
     private final LiveWindowEngine liveEngine;
+    private final SurfaceHandoff surfaceHandoff = new SurfaceHandoff(this);
     private final RecentTaskAccess recentTasks;
     private final CloneApplications cloneApps;
     private final LiveTouchQueue inputQueue = new LiveTouchQueue();
@@ -218,6 +219,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (stageEngine != null) stageEngine.recover();
     }
     synchronized void cleanupLocal() {
+        surfaceHandoff.awaitIdle();
         monitorMode.release();
         if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
@@ -233,11 +235,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (trackpadGuard != null) trackpadGuard.release();
     }
     private void attachSession(IBinder token) throws RemoteException {
+        surfaceHandoff.awaitIdle();
         if (token == null) throw new SecurityException("Missing stage session");
         if (token == session || token.equals(session)) return;
         LiveStageCleanup.prepareSessionSwitch(cleanupBackend);
         IBinder.DeathRecipient death = () -> {
             synchronized (WorkbenchService.this) {
+                surfaceHandoff.awaitIdle();
                 if (session == token) cleanupLocal();
             }
         };
@@ -264,6 +268,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (Binder.getCallingUid() != ownerUid) {
             throw new SecurityException("Only the Workbench application may call this service.");
         }
+    }
+
+    // For synchronized window/session mutations. A caller may have lost its session
+    // while another display producer was detaching, so verify the token after this.
+    private void checkWindowCaller() {
+        checkCaller();
+        surfaceHandoff.awaitIdle();
     }
 
     private void gestureOwnerDied(DesktopGestureMonitor dead) {
@@ -332,6 +343,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     private synchronized DesktopGestureMonitor.HotReturnResult tryHotReturnFromPhysicalDisplay(
             CornerEntryPolicy.Target target) {
+        surfaceHandoff.awaitIdle();
         if (target == null || target.desktop() || session == null) {
             return DesktopGestureMonitor.HotReturnResult.FALLBACK_UNMOVED;
         }
@@ -386,7 +398,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     @Override public synchronized boolean refreshLiveSurface(int displayId,String windowId,android.view.Surface surface,IBinder token){
         boolean adopted=false;
         try{
-            checkCaller();
+            checkWindowCaller();
             if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
             long identity=Binder.clearCallingIdentity();
             try{adopted=liveEngine.refreshSurface(displayId,windowId,surface);return adopted;}
@@ -394,7 +406,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }finally{if(!adopted&&surface!=null)surface.release();}
     }
     @Override public synchronized Bundle rebindInstanceSurface(String windowId,android.view.Surface surface,IBinder token){
-        checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+        checkWindowCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();try{return liveEngine.rebind(windowId,surface);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public void liveTouch(int displayId, android.view.MotionEvent event, IBinder token) {
@@ -480,7 +492,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized boolean recoverLiveWindowFrame(int displayId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) return false;
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.recoverFirstFrame(displayId); }
@@ -488,7 +500,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized String closeLiveStage(IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
         long identity = Binder.clearCallingIdentity();
         try {
@@ -499,7 +511,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle liveStageWindows(IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         Bundle result = new Bundle();
         boolean owned = token != null && token.equals(session);
         result.putBoolean("sessionActive", owned);
@@ -575,7 +587,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle resizeLiveStage(int width,int height,int density,IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();
         try{return liveEngine.resize(width,height,density);}
@@ -583,7 +595,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle rebindLiveSurface(String component,android.view.Surface surface,IBinder token){
-        checkCaller();
+        checkWindowCaller();
         if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();
         try{return liveEngine.rebind(component,surface);}
@@ -597,12 +609,12 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         return resizeLiveWindow(displayId,width,height,density,token,true);
     }
     private Bundle resizeLiveWindow(int displayId,int width,int height,int density,IBinder token,boolean fullscreen){
-        checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+        checkWindowCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();try{return liveEngine.resizeOne(displayId,width,height,density,fullscreen);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle reconfigureLiveWindow(int displayId,int width,int height,int density,boolean fullscreen,boolean ignoreSizeRestrictions,IBinder token){
-        checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
-        long identity=Binder.clearCallingIdentity();try{return liveEngine.reconfigureOne(displayId,width,height,density,fullscreen,ignoreSizeRestrictions);}finally{Binder.restoreCallingIdentity(identity);}
+        checkWindowCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+        long identity=Binder.clearCallingIdentity();try{return liveEngine.reconfigureOne(displayId,width,height,density,fullscreen,ignoreSizeRestrictions,surfaceHandoff);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public Bundle liveActivityLayout(int displayId, IBinder token) {
         checkCaller();
@@ -612,7 +624,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public synchronized boolean returnLiveWindow(int displayId, String windowId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) return false;
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.returnWindow(displayId, windowId); }
@@ -620,7 +632,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized String closeLiveWindow(int displayId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.remove(displayId); }
@@ -628,7 +640,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle releaseEmptyLiveWindow(int displayId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.releaseEmpty(displayId); }
@@ -636,7 +648,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle openLiveWindowOnPhysicalDisplay(int displayId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.openOnPhysicalDisplay(displayId); }
@@ -645,14 +657,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     @Override public synchronized Bundle setLiveWindowsActive(int[] displayIds,boolean active,IBinder token){
         checkCaller();
+        int[] targets=displayIds==null?null:displayIds.clone();
+        surfaceHandoff.awaitIdle(targets);
         if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.setLiveWindowsActive(displayIds==null?null:displayIds.clone(),active);}
+        try{return liveEngine.setLiveWindowsActive(targets,active);}
         finally{Binder.restoreCallingIdentity(identity);}
     }
 
     @Override public synchronized Bundle recoverPausedLiveWindow(int displayId, String windowId, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.recoverPausedTask(displayId, windowId); }
@@ -667,7 +681,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     @Override public synchronized Bundle dispatchLiveShareTarget(int displayId, String packageName,
             String activityClass, int userId, String action, String mimeType, String text,
             String[] uris, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
         // Session and display release use this monitor. The launch itself never holds
         // the engine monitor used by live touch/key input.
@@ -701,7 +715,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     @Override public synchronized int setLiveImeRoute(boolean extended, boolean enabled, IBinder token)
             throws RemoteException {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         // A saved combination may start a fresh session on an already extended stage.
@@ -716,7 +730,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle setLiveStagePresented(boolean presented, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         if (!presented && trackpadGuard != null) trackpadGuard.release();
@@ -736,7 +750,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle reconcileLiveStage(boolean snapshotOnly, IBinder token) {
-        checkCaller();
+        checkWindowCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         if (session == null) {
@@ -768,7 +782,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized String endStage(int hostTask, boolean returnToHost) {
-        checkCaller();
+        checkWindowCaller();
         if (stageEngine == null) return LIVE_ONLY;
         String result = stageEngine.end(hostTask, returnToHost);
         detachSession();
@@ -797,7 +811,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     @Override
     public synchronized String launch(String[] components, int[] bounds) {
-        checkCaller();
+        checkWindowCaller();
         if (stageEngine == null) return LIVE_ONLY;
         String invalid = validate(components, bounds);
         if (invalid != null) return "未执行：" + invalid;

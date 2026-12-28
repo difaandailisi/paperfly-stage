@@ -67,4 +67,48 @@ public final class DesktopDeviceInventoryTest {
         assertEquals("未知设备", new DesktopDeviceInventory.Device(null, "", null, false, -1).name);
         assertEquals(DesktopDeviceInventory.BATTERY_UNKNOWN, sorted.get(0).battery);
     }
+
+    @Test public void dynamicTrayIconFollowsConnectedDevicePriority() {
+        DesktopDeviceInventory.Device mouse = new DesktopDeviceInventory.Device("Mouse", "AA:02", "鼠标", true, -1);
+        DesktopDeviceInventory.Device keyboard = new DesktopDeviceInventory.Device("Keyboard", "AA:03", "键盘", true, -1);
+        DesktopDeviceInventory.Device stylus = new DesktopDeviceInventory.Device("Magic-Pencil 3", "AA:04", "手写笔", true, -1);
+        DesktopDeviceInventory.Device headset = new DesktopDeviceInventory.Device("Headset", "AA:05", "音频设备", false, -1);
+
+        assertEquals(DesktopDeviceInventory.TrayIcon.BLUETOOTH,
+                DesktopDeviceInventory.trayIcon(true, Arrays.asList(headset)));
+        assertEquals(DesktopDeviceInventory.TrayIcon.BLUETOOTH,
+                DesktopDeviceInventory.trayIcon(false, Arrays.asList(mouse, stylus)));
+        assertEquals(DesktopDeviceInventory.TrayIcon.BLUETOOTH,
+                DesktopDeviceInventory.trayIcon(true, null));
+        assertEquals(DesktopDeviceInventory.TrayIcon.MOUSE,
+                DesktopDeviceInventory.trayIcon(true, Arrays.asList(headset, mouse)));
+        assertEquals(DesktopDeviceInventory.TrayIcon.KEYBOARD,
+                DesktopDeviceInventory.trayIcon(true, Arrays.asList(mouse, keyboard)));
+        assertEquals(DesktopDeviceInventory.TrayIcon.STYLUS,
+                DesktopDeviceInventory.trayIcon(true, Arrays.asList(mouse, keyboard, stylus)));
+        assertEquals(DesktopDeviceInventory.TrayIcon.BLUETOOTH,
+                DesktopDeviceInventory.trayIcon(true, Arrays.asList(
+                        new DesktopDeviceInventory.Device("Mouse", "AA:06", "鼠标", false, -1))));
+    }
+
+    @Test public void deviceKindClassifiesByNameThenBluetoothClass() {
+        assertEquals("手写笔", DesktopDeviceInventory.deviceKind("HONOR Magic-Pencil 3", true, false, false));
+        assertEquals("鼠标", DesktopDeviceInventory.deviceKind("Magic-Pencil 2 Mouse", true, false, false));
+        assertEquals("键盘", DesktopDeviceInventory.deviceKind("BT Keyboard", true, false, false));
+        assertEquals("鼠标", DesktopDeviceInventory.deviceKind("Metoo BT5.0", true, false, true));
+        assertEquals("键盘", DesktopDeviceInventory.deviceKind("Unknown HID", true, true, false));
+        assertEquals("键鼠 / 外设", DesktopDeviceInventory.deviceKind("Unknown HID", true, false, false));
+        assertEquals("蓝牙设备", DesktopDeviceInventory.deviceKind("Headset", false, false, false));
+    }
+
+    @Test public void trayIconMapsToDistinctGlyphsAndLabels() {
+        assertEquals(WorkbenchIcon.Kind.BLUETOOTH, DesktopTaskbar.iconForTray(DesktopDeviceInventory.TrayIcon.BLUETOOTH));
+        assertEquals(WorkbenchIcon.Kind.MOUSE, DesktopTaskbar.iconForTray(DesktopDeviceInventory.TrayIcon.MOUSE));
+        assertEquals(WorkbenchIcon.Kind.BLUETOOTH_KEYBOARD, DesktopTaskbar.iconForTray(DesktopDeviceInventory.TrayIcon.KEYBOARD));
+        assertEquals(WorkbenchIcon.Kind.STYLUS, DesktopTaskbar.iconForTray(DesktopDeviceInventory.TrayIcon.STYLUS));
+        assertEquals("手写笔与外设", DesktopTaskbar.labelForTray(DesktopDeviceInventory.TrayIcon.STYLUS));
+        assertEquals("蓝牙键盘与外设", DesktopTaskbar.labelForTray(DesktopDeviceInventory.TrayIcon.KEYBOARD));
+        assertEquals("鼠标与外设", DesktopTaskbar.labelForTray(DesktopDeviceInventory.TrayIcon.MOUSE));
+        assertEquals("蓝牙与外设", DesktopTaskbar.labelForTray(DesktopDeviceInventory.TrayIcon.BLUETOOTH));
+    }
 }

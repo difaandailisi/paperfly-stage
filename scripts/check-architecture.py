@@ -150,6 +150,16 @@ if 'WorkbenchService.run("/system/bin/top"' in stage_text or 'WorkbenchService.r
     errors.append('PC desktop task manager must never run top in the host app process; use IWorkbenchService.desktopProcessSnapshot')
 if 'DesktopStatusPreferences.compose' not in taskbar_code:
     errors.append('DesktopTaskbar.java: left status text must compose through DesktopStatusPreferences')
+inventory_code = sources.get(Path('DesktopDeviceInventory.java'), '')
+tray_menu_code = sources.get(Path('DesktopTrayMenu.java'), '')
+if 'enum TrayIcon' not in inventory_code or 'trayIcon(boolean bluetoothEnabled' not in inventory_code or 'deviceKind(' not in inventory_code:
+    errors.append('DesktopDeviceInventory.java: dynamic tray icon and device kind must be pure single source of truth')
+if 'trayIconForKind(' not in inventory_code or 'final TrayIcon trayIcon' not in inventory_code or 'static int priority(' not in inventory_code:
+    errors.append('DesktopDeviceInventory.java: tray icon precedence must be typed at construction, not parsed from display strings')
+if 'DEVICES(' not in tray_menu_code or 'Kind.BLUETOOTH' in tray_menu_code or 'Kind.INPUT_DEVICES' in tray_menu_code:
+    errors.append('DesktopTrayMenu.java: bluetooth and mouse tray buttons must be merged into one DEVICES menu')
+if 'trayDevice' not in taskbar_code or 'iconForTray' not in taskbar_code or 'WorkbenchIcon.Kind.STYLUS' not in taskbar_code:
+    errors.append('DesktopTaskbar.java: right tray must use a single dynamic device glyph with stylus and keyboard icons')
 if 'desktopResolutionTag()' not in stage_text or 'scene.getWidth()' not in stage_text:
     errors.append('StageActivity.java: snap settings must show the live screen resolution from scene.getWidth()')
 
@@ -162,6 +172,61 @@ if 'android:name=".LauncherActivity"' in manifest:
 stage_activity = re.search(r'<activity\s+android:name="\.StageActivity"[^>]*', manifest)
 if stage_activity is None or 'android:launchMode="singleTask"' not in stage_activity.group(0) or 'android:taskAffinity=".stage"' not in stage_activity.group(0):
     errors.append('AndroidManifest.xml: StageActivity must stay in its own singleTask affinity for warm recovery')
+
+# BLUETOOTH_CONNECT permission boundary (Android 12+): every adapter/bonded-device/GATT
+# entry point must check the runtime permission and degrade without fabricating state.
+if 'android.permission.BLUETOOTH_CONNECT' not in manifest:
+    errors.append('AndroidManifest.xml: BLUETOOTH_CONNECT must be declared for PC tray device discovery')
+tray_devices_code = sources.get(Path('DesktopTrayDevices.java'), '')
+pencil_code = sources.get(Path('DesktopPencilBattery.java'), '')
+if 'checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)' not in tray_devices_code or 'permissionMissing' not in tray_devices_code:
+    errors.append('DesktopTrayDevices.java: query() must gate on BLUETOOTH_CONNECT and expose permissionMissing')
+if not re.search(r'isConnected\s*\?\s*batteryLevel\(', tray_devices_code):
+    errors.append('DesktopTrayDevices.java: battery and on-demand GATT must only run for connected devices')
+if 'BATTERY_LEVEL_METHOD' not in tray_devices_code or 'class.getMethod("getBatteryLevel")' not in tray_devices_code:
+    errors.append('DesktopTrayDevices.java: hidden getBatteryLevel reflection must be cached once per process')
+if 'checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)' not in pencil_code or 'MISS_CACHE_MS' not in pencil_code:
+    errors.append('DesktopPencilBattery.java: GATT read must gate on BLUETOOTH_CONNECT and back off failed reads')
+perm_method = re.search(r'onRequestPermissionsResult\(int requestCode,String\[\] permissions,int\[\] grantResults\)\{.*?\n    \}', stage_text, re.DOTALL)
+if perm_method is None or 'REQUEST_DESKTOP_BLUETOOTH' not in perm_method.group(0) or 'if(!granted)' not in perm_method.group(0):
+    errors.append('StageActivity.java: BLUETOOTH_CONNECT denial must be handled explicitly')
+elif 'refreshDesktopTrayDevices()' not in perm_method.group(0).split('if(!granted)')[-1]:
+    errors.append('StageActivity.java: BLUETOOTH_CONNECT result must refresh tray state after denial')
+tray_menu_method = re.search(r'private void showDesktopTrayMenu\(.*?\n    \}', stage_text, re.DOTALL)
+if (tray_menu_method is None or 'refreshDesktopTrayDevices()' not in tray_menu_method.group(0)
+        or 'snapshot.devices' in tray_menu_method.group(0).split('pendingGatt')[-1]):
+    errors.append('StageActivity.java: GATT callback must re-read live state instead of writing back a stale snapshot')
+
+# Shizuku privileged Binder whitelist: fixed transaction ids, caller uid check,
+# strict package-name validation and no arbitrary command execution.
+aidl = (root.parents[3] / 'aidl/cn/paperfly/workbench/IWorkbenchService.aidl').read_text()
+service_code = sources.get(Path('WorkbenchService.java'), '')
+if not re.search(r'Bundle desktopProcessSnapshot\(\)\s*=\s*60\s*;', aidl):
+    errors.append('IWorkbenchService.aidl: desktopProcessSnapshot must keep transaction id 60')
+if not re.search(r'boolean desktopForceStop\(String packageName, int userId\)\s*=\s*61\s*;', aidl):
+    errors.append('IWorkbenchService.aidl: desktopForceStop must keep transaction id 61')
+if re.search(r'\b(?:exec|shell|runCommand|eval)\s*\(', aidl):
+    errors.append('IWorkbenchService.aidl: no arbitrary command execution may be exposed over Binder')
+for token in ('checkCaller()', 'PACKAGE_NAME.matcher(packageName)', 'WORKBENCH_PACKAGE.equals(packageName)', 'userId < 0'):
+    if token not in service_code:
+        errors.append(f'WorkbenchService.java: privileged whitelist guard missing {token}')
+
+# Performance hot path: draw/touch surfaces and the tray must never do synchronous
+# IPC, disk reads or Bluetooth/GATT calls; privileged process sampling is throttled.
+hot_paths = ('DesktopTaskbar.java', 'DesktopSnapOverlay.java', 'DesktopSnapLayoutPicker.java',
+             'DesktopSnapAssist.java', 'DesktopTrayPopover.java')
+hot_forbidden = ('DesktopTrayDevices.query(', 'desktopProcessSnapshot(', 'connectGatt(',
+                 'getBondedDevices(', 'runWithTimeout(', 'TrafficStats.getTotal')
+for name in hot_paths:
+    code = re.sub(r'/\*.*?\*/', '', sources.get(Path(name), ''), flags=re.DOTALL)
+    code = re.sub(r'//.*', '', code)
+    for token in hot_forbidden:
+        if token in code:
+            errors.append(f'{name}: draw/touch hot path must not perform {token}')
+panel_code = sources.get(Path('DesktopTaskManagerPanel.java'), '')
+intervals = [int(m) for m in re.findall(r'postDelayed\(this::refresh,\s*(\d+)\)', panel_code)]
+if not intervals or min(intervals) < 2000:
+    errors.append('DesktopTaskManagerPanel.java: privileged process sampling must not poll faster than 2000ms')
 
 from public_hygiene import check_repo as check_public_hygiene
 errors.extend(check_public_hygiene(Path(__file__).resolve().parents[1]))

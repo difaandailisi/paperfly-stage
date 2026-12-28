@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
@@ -24,6 +25,8 @@ import java.util.Set;
  * system exposes it. Battery reporting is device-dependent: unknown stays unknown
  * rather than inventing a percentage.
  */
+/** BLUETOOTH_CONNECT is checked in query(); every Bluetooth call guards SecurityException. */
+@SuppressLint("MissingPermission")
 final class DesktopTrayDevices {
     static final class Snapshot {
         final boolean supported;
@@ -47,6 +50,18 @@ final class DesktopTrayDevices {
             BluetoothProfile.HEADSET, BluetoothProfile.A2DP, BluetoothProfile.HID_DEVICE,
             BluetoothProfile.GATT, BluetoothProfile.LE_AUDIO
     };
+
+    /** Resolved once per process instead of repeating hidden-API reflection for every device. */
+    private static final Method BATTERY_LEVEL_METHOD;
+    static {
+        Method method = null;
+        try {
+            method = BluetoothDevice.class.getMethod("getBatteryLevel");
+        } catch (Throwable ignored) {
+            // ROM does not expose the hidden API; keep unknown rather than fabricating a value.
+        }
+        BATTERY_LEVEL_METHOD = method;
+    }
 
     private DesktopTrayDevices() {}
 
@@ -97,7 +112,11 @@ final class DesktopTrayDevices {
             String name = safeName(device);
             String kind = describe(device, address, inputProfiles);
             boolean isConnected = Boolean.TRUE.equals(connected.get(address));
-            int battery = batteryLevel(device, name, address, pendingGatt);
+            // Battery (and on-demand GATT) is only meaningful for connected devices;
+            // querying bonded-but-disconnected styluses would waste 3s per menu open.
+            int battery = isConnected
+                    ? batteryLevel(device, name, address, pendingGatt)
+                    : DesktopDeviceInventory.BATTERY_UNKNOWN;
             devices.add(new DesktopDeviceInventory.Device(
                     name, address, kind, isConnected, battery));
         }
@@ -105,15 +124,25 @@ final class DesktopTrayDevices {
     }
 
     private static String describe(BluetoothDevice device, String address, Set<String> inputProfiles) {
-        String name = safeName(device).toLowerCase(Locale.ROOT);
-        if (name.contains("pencil") || name.contains("stylus") || name.contains("手写笔")) return "手写笔";
-        if (name.contains("mouse") || name.contains("鼠标")) return "鼠标";
-        if (name.contains("keyboard") || name.contains("键盘")) return "键盘";
-        if (inputProfiles.contains(address)) return "键鼠 / 外设";
+        String name = safeName(device);
+        boolean keyboardClass = false, pointingClass = false, peripheral = false;
+        try {
+            BluetoothClass clazz = device.getBluetoothClass();
+            if (clazz != null) {
+                int cls = clazz.getDeviceClass();
+                keyboardClass = cls == BluetoothClass.Device.PERIPHERAL_KEYBOARD
+                        || cls == BluetoothClass.Device.PERIPHERAL_KEYBOARD_POINTING;
+                pointingClass = cls == BluetoothClass.Device.PERIPHERAL_POINTING;
+                peripheral = clazz.getMajorDeviceClass() == BluetoothClass.Device.Major.PERIPHERAL;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        String kind = DesktopDeviceInventory.deviceKind(name,
+                inputProfiles.contains(address) || peripheral, keyboardClass, pointingClass);
+        if (!DesktopDeviceInventory.KIND_GENERIC.equals(kind)) return kind;
         try {
             BluetoothClass clazz = device.getBluetoothClass();
             int major = clazz == null ? -1 : clazz.getMajorDeviceClass();
-            if (major == BluetoothClass.Device.Major.PERIPHERAL) return "键鼠 / 外设";
             if (major == BluetoothClass.Device.Major.AUDIO_VIDEO) return "音频设备";
             if (major == BluetoothClass.Device.Major.PHONE) return "手机";
         } catch (RuntimeException ignored) {
@@ -140,8 +169,9 @@ final class DesktopTrayDevices {
 
     /** getBatteryLevel() is a hidden SystemApi; return unknown whenever the ROM withholds it. */
     private static int systemBatteryLevel(BluetoothDevice device) {
+        Method method = BATTERY_LEVEL_METHOD;
+        if (method == null) return DesktopDeviceInventory.BATTERY_UNKNOWN;
         try {
-            Method method = BluetoothDevice.class.getMethod("getBatteryLevel");
             Object value = method.invoke(device);
             if (value instanceof Integer) return (Integer) value;
         } catch (Exception ignored) {

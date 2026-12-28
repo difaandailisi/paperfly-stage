@@ -49,9 +49,10 @@ final class DesktopTrayPopover extends FrameLayout {
         panel.setPadding(WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 4),
                 WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 4));
 
-        WorkbenchIcon.Kind glyph = kind == DesktopTrayMenu.Kind.BLUETOOTH
-                ? WorkbenchIcon.Kind.BLUETOOTH : WorkbenchIcon.Kind.MOUSE;
-        String title = kind.label;
+        WorkbenchIcon.Kind glyph = DesktopTaskbar.iconForTray(
+                DesktopDeviceInventory.trayIcon(snapshot.enabled, snapshot.devices));
+        String title = DesktopTaskbar.labelForTray(
+                DesktopDeviceInventory.trayIcon(snapshot.enabled, snapshot.devices));
         String status = !snapshot.supported ? "不可用"
                 : snapshot.permissionMissing ? "待授权"
                 : snapshot.enabled ? "已开启" : "已关闭";
@@ -63,17 +64,11 @@ final class DesktopTrayPopover extends FrameLayout {
         } else if (!snapshot.supported) {
             panel.addView(actionRow(c, "设备不支持蓝牙", "请检查系统蓝牙设置", null));
         } else {
-            if (kind == DesktopTrayMenu.Kind.BLUETOOTH) {
-                panel.addView(actionRow(c, snapshot.enabled ? "关闭蓝牙" : "开启蓝牙",
-                        "快速切换本机蓝牙开关", actions::onToggleBluetooth));
-            }
+            panel.addView(actionRow(c, snapshot.enabled ? "关闭蓝牙" : "开启蓝牙",
+                    "快速切换本机蓝牙开关", actions::onToggleBluetooth));
             List<DesktopDeviceInventory.Device> shown = DesktopDeviceInventory.sort(snapshot.devices);
-            if (kind == DesktopTrayMenu.Kind.INPUT_DEVICES) {
-                shown.removeIf(d -> !DesktopDeviceInventory.isInputDevice(d.kind));
-            }
             if (shown.isEmpty()) {
-                panel.addView(actionRow(c, "暂无设备", kind == DesktopTrayMenu.Kind.INPUT_DEVICES
-                        ? "未发现已配对的键盘、鼠标或手写笔" : "未发现已配对的蓝牙设备", null));
+                panel.addView(actionRow(c, "暂无设备", "未发现已配对的键盘、鼠标、手写笔或蓝牙设备", null));
             } else {
                 int maxRows = 8;
                 for (int i = 0; i < Math.min(shown.size(), maxRows); i++) {

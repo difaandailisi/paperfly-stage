@@ -67,12 +67,14 @@ final class DesktopModeController implements StageModeController {
         void arrange();
         void add();
         default void desktopMenu(Window window, View anchor) {}
+        default void rememberRatio(Window window) {}
         default void snapLayoutPicker(Window window, View anchor, boolean horizontal) {}
         default boolean snapPickerEnabled() { return true; }
         default void snapTopBar(boolean visible) {}
         default void dismissSnapOverlay() {}
         default void snapped(Window window) {}
         default void startMenu() {}
+        default void workspaceMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
         default void openShortcut(StageDock.Item shortcut) {}
@@ -113,6 +115,14 @@ final class DesktopModeController implements StageModeController {
         scene.addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    void configureShortcuts(cn.paperfly.workbench.model.WindowPreferences preferences) {
+        if (shortcuts != null) shortcuts.configure(preferences);
+    }
+
+    void addShortcuts() {
+        if (shortcuts != null) shortcuts.showPicker();
+    }
+
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
         if (bar != null && dp != effectiveDensity()) createTaskbar();
@@ -135,6 +145,7 @@ final class DesktopModeController implements StageModeController {
         DesktopTaskbar previous = bar;
         bar = new DesktopTaskbar(context, new DesktopTaskbar.Actions() {
             @Override public void onStart() { host.startMenu(); }
+            @Override public void onWorkspaceMenu() { host.workspaceMenu(); }
             @Override public void onAdd() { host.add(); }
             @Override public void onArrange() { host.arrange(); }
             @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
@@ -217,8 +228,8 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) bar.setNetworkSpeed(text);
     }
 
-    void setTrayDeviceState(boolean bluetoothEnabled, int battery) {
-        if (bar != null) bar.setTrayDeviceState(bluetoothEnabled, battery);
+    void setTrayDeviceState(boolean bluetoothEnabled, int battery, DesktopDeviceInventory.TrayIcon icon) {
+        if (bar != null) bar.setTrayDeviceState(bluetoothEnabled, battery, icon);
     }
 
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
@@ -465,7 +476,20 @@ final class DesktopModeController implements StageModeController {
         return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
     }
 
-    private enum Hit { NONE, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
+    enum Hit {
+        NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE;
+
+        Shape pointer(int resizeMask) {
+            return switch (this) {
+                case NONE -> null;
+                // Null would let a lower window receive a pinch through this opaque area.
+                case MARGIN -> Shape.ARROW;
+                case MOVE -> Shape.GRAB;
+                case RESIZE -> resizePointer(resizeMask);
+                default -> Shape.HAND;
+            };
+        }
+    }
 
     @SuppressLint("ViewConstructor")
     private final class Frame extends View implements ExternalPointerTarget, HostModalSurface.MenuAnchor {
@@ -533,12 +557,8 @@ final class DesktopModeController implements StageModeController {
         }
 
         @Override public Shape pointerShape(float x, float y) {
-            switch (hit(x, y)) {
-                case NONE: return null;
-                case MOVE: return Shape.GRAB;
-                case RESIZE: return resizePointer(resizeMaskAt(x, y));
-                default: return Shape.HAND;
-            }
+            Hit target = hit(x, y);
+            return target.pointer(target == Hit.RESIZE ? resizeMaskAt(x, y) : DesktopSession.EDGE_NONE);
         }
 
         private Hit hit(float x, float y) {
@@ -547,7 +567,7 @@ final class DesktopModeController implements StageModeController {
             if (window.minimized || x < window.left || x >= right || y >= bottom || y < titleTop) return Hit.NONE;
             int mask = resizeMaskAt(x, y);
             if (mask != DesktopSession.EDGE_NONE) return Hit.RESIZE;
-            if (y >= window.top) return Hit.NONE;
+            if (y >= window.top) return window.inMargin(x, y) ? Hit.MARGIN : Hit.NONE;
             float unit = buttonWidth();
             if (x >= right - unit) return Hit.CLOSE;
             if (x >= right - unit * 2) return Hit.MAXIMIZE;
@@ -672,7 +692,7 @@ final class DesktopModeController implements StageModeController {
                 startX = x;
                 startY = y;
                 slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE)) host.select(window.id);
+                if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE || hit == Hit.MARGIN)) host.select(window.id);
                 if (target == Hit.MAXIMIZE) postDelayed(maxLongPress, 420);
                 invalidate();
                 return true;
@@ -717,7 +737,7 @@ final class DesktopModeController implements StageModeController {
                         host.snapTopBar(true);
                     } else {
                         setTopBar(false);
-                        desktop.commit(x, y);
+                        if (desktop.commit(x, y)) host.rememberRatio(window);
                         host.changed(window.id, startWidth != window.width || startHeight != window.height);
                         if (snapBefore == DesktopSession.Snap.NONE
                                 && desktop.snapped(window) != DesktopSession.Snap.NONE) host.snapped(window);
@@ -746,6 +766,11 @@ final class DesktopModeController implements StageModeController {
             return true;
         }
 
+        @Override public boolean onHoverEvent(MotionEvent event) {
+            // The frame spans the scene, but only caption and resize handles own the pointer.
+            return hit(event.getX(), event.getY()) != Hit.NONE;
+        }
+
         @Override public boolean onGenericMotionEvent(MotionEvent event) {
             return hit(event.getX(), event.getY()) != Hit.NONE;
         }
@@ -759,6 +784,7 @@ final class DesktopModeController implements StageModeController {
                     break;
                 case MAXIMIZE:
                     desktop.toggleMax(window);
+                    host.rememberRatio(window);
                     host.changed(window.id, true);
                     break;
                 case MENU:
@@ -824,6 +850,24 @@ final class DesktopModeController implements StageModeController {
             c.drawPath(framePath, paint);
             paint.setShader(null);
 
+            if (window.insetX > 0 || window.insetY > 0) {
+                paint.setColor(0xff14171e);
+                if (botR > 0f) {
+                    // Opposite contours leave the fitted app exposed, including its own rounded base.
+                    framePath.rewind();
+                    addContentOutline(l, window.top, r, b, botR, Path.Direction.CW);
+                    addContentOutline(l + window.insetX, window.top + window.insetY,
+                            r - window.insetX, b - window.insetY, botR, Path.Direction.CCW);
+                    c.drawPath(framePath, paint);
+                } else if (window.insetX > 0) {
+                    c.drawRect(l, window.top, l + window.insetX, b, paint);
+                    c.drawRect(r - window.insetX, window.top, r, b, paint);
+                } else {
+                    c.drawRect(l, window.top, r, window.top + window.insetY, paint);
+                    c.drawRect(l, b - window.insetY, r, b, paint);
+                }
+            }
+
             if (veilAlpha > 0.005f && window.width > 2f && window.height > 2f) {
                 drawVeil(c, l, window.top, r, b, botR);
             }
@@ -855,7 +899,7 @@ final class DesktopModeController implements StageModeController {
             textPaint.setTextSize(textSize);
             textPaint.setColor(ink);
             float availTextW = Math.max(0f, textEnd - textStart);
-            if (availTextW > 4 * dp && !label.isEmpty()) {
+            if (!desktop.compactTitle() && availTextW > 4 * dp && !label.isEmpty()) {
                 boolean sizeChanged = Math.abs(textSize - ellipsizedTextSize) > .25f;
                 if (sizeChanged || fullTitleWidth < 0f) {
                     fullTitleWidth = textPaint.measureText(label);
@@ -937,16 +981,20 @@ final class DesktopModeController implements StageModeController {
             }
         }
 
+        private void addContentOutline(float l, float top, float r, float b, float botR, Path.Direction direction) {
+            frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = 0f;
+            frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = botR;
+            frameRect.set(l, top, r, b);
+            framePath.addRoundRect(frameRect, frameRadii, direction);
+        }
+
         private void drawVeil(Canvas c, float l, float top, float r, float b, float botR) {
             float a = veilAlpha * (2f - veilAlpha);
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor((Math.round(255 * a) << 24) | 0xf5f6f8);
-            frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = 0f;
-            frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = botR;
-            frameRect.set(l, top, r, b);
             framePath.rewind();
-            framePath.addRoundRect(frameRect, frameRadii, Path.Direction.CW);
+            addContentOutline(l, top, r, b, botR, Path.Direction.CW);
             c.drawPath(framePath, paint);
 
             float w = r - l, h = b - top;

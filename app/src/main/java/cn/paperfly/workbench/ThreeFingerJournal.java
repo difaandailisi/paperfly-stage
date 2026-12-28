@@ -4,13 +4,16 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Set;
 
 /** One recovery bit, held exclusively from before the write until verified restoration. */
 final class ThreeFingerJournal implements ThreeFingerLease.Journal {
@@ -22,9 +25,13 @@ final class ThreeFingerJournal implements ThreeFingerLease.Journal {
 
     private void acquire() throws IOException {
         if (channel != null) throw new IOException("Gesture journal already locked");
-        FileChannel file = FileChannel.open(path, new HashSet<>(Arrays.asList(StandardOpenOption.CREATE,
-                StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)),
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Set<OpenOption> options = new HashSet<>(Arrays.asList(StandardOpenOption.CREATE,
+                StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
+        // POSIX-only initial attributes are unsupported on Windows JVMs; Android/Linux keeps 0600.
+        FileChannel file = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+                ? FileChannel.open(path, options,
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                : FileChannel.open(path, options);
         try {
             lock = file.tryLock();
             if (lock == null) throw new IOException("Another helper owns the gesture switch");
