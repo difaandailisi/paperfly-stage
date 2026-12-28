@@ -1,9 +1,11 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.DesktopSnapPolicy;
 import cn.paperfly.workbench.model.SnapTemplate;
 import cn.paperfly.workbench.model.WindowPreferences;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Session-only PC desktop. The stacking order is independent of card and taskbar order. */
@@ -203,7 +205,15 @@ final class DesktopSession {
     void edgeSnapEnabled(boolean enabled) { this.edgeSnapEnabled = enabled; }
     boolean edgeSnapEnabled() { return edgeSnapEnabled; }
     void pickerEnabled(boolean enabled) { this.pickerEnabled = enabled; }
-    boolean pickerEnabled() { return pickerEnabled; }
+    /** Geometry gate: the picker is never offered when no non-FULL template can fit. */
+    boolean pickerEnabled() { return pickerEnabled && snapEntryEnabled(); }
+    boolean snapEntryEnabled() {
+        return DesktopSnapPolicy.snapEntryEnabled(areaW, areaH, gap(), minWidth(), minHeight());
+    }
+    /** Templates whose every slot fits the current workspace, in display order. */
+    List<SnapTemplate.Template> fittingTemplates() {
+        return DesktopSnapPolicy.fittingTemplates(areaW, areaH, gap(), minWidth(), minHeight());
+    }
     // Keyboard focus follows activation order. Only the rendered Z order changes when pinned.
     boolean pinned(Window window) { return window != null && window == pinned; }
     void togglePin(Window window) {
@@ -462,10 +472,7 @@ final class DesktopSession {
     private float minHeight(Window window) { return Math.min(areaH, title + window.minHeightDp * dp); }
     private float gap() { return Math.round(8 * dp); }
     private boolean slotFits(SnapTemplate.Slot slot) {
-        if (slot == null) return false;
-        if (slot == SnapTemplate.FULL) return true;
-        return SnapTemplate.slotWidth(slot, areaW, gap()) >= minWidth()
-                && SnapTemplate.slotHeight(slot, areaH, gap()) >= minHeight();
+        return DesktopSnapPolicy.slotFits(slot, areaW, areaH, gap(), minWidth(), minHeight());
     }
     private static float limit(float value, float min, float max) {
         return Math.max(min, Math.min(value, max));
@@ -821,13 +828,13 @@ final class DesktopSession {
                 // Use the window's own geometry, not the finger's grab offset on the title
                 // bar. Otherwise the same mirrored window position activates on one side
                 // only, depending on where the user happened to grab the title bar.
-                if (pickerEnabled && DesktopSnapTrigger.reservesTopCenter(
+                if (pickerEnabled() && DesktopSnapTrigger.reservesTopCenter(
                         held.left, held.width, held.top - title, sceneW, edge)) {
                     preview = Snap.NONE;
                 } else if (edgeSnapEnabled && x < sceneW / 6f) preview = pick(Snap.THIRD_LEFT);
                 else if (edgeSnapEnabled && x > sceneW * 5f / 6f) preview = pick(Snap.THIRD_RIGHT);
                 // If the picker is off, this band keeps the original maximize-on-drag-to-top behaviour.
-                else preview = pickerEnabled ? Snap.NONE : Snap.FULL;
+                else preview = pickerEnabled() ? Snap.NONE : Snap.FULL;
             } else if (x < edge) {
                 if (edgeSnapEnabled && y < cornerH) preview = pick(Snap.QUAD_TL);
                 else if (edgeSnapEnabled && y > workH - cornerH) preview = pick(Snap.QUAD_BL);

@@ -50,13 +50,48 @@ final class DesktopStatusPreferences {
                 + (options.showNetwork ? "1" : "0");
     }
 
+    /** One independently degradable piece of the status line, in display priority order. */
+    static final class Segment {
+        final String full;
+        final String compact;
+
+        Segment(String full, String compact) {
+            this.full = full;
+            this.compact = compact;
+        }
+    }
+
+    /** Structured segments so a narrow taskbar can compact or drop one field at a time. */
+    static List<Segment> segments(Options options, String countText, String powerSummary, String networkText) {
+        ArrayList<Segment> out = new ArrayList<>();
+        if (options.showReady && notEmpty(countText)) out.add(new Segment(countText, countText));
+        if (options.showPower && notEmpty(powerSummary)) {
+            out.add(new Segment(powerSummary, compactPower(powerSummary)));
+        }
+        if (options.showNetwork && notEmpty(networkText)) {
+            out.add(new Segment(networkText, compactNetwork(networkText)));
+        }
+        return out;
+    }
+
     /** Compose the single status line; an empty result means icon-only. */
     static String compose(Options options, String countText, String powerSummary, String networkText) {
         List<String> parts = new ArrayList<>();
-        if (options.showReady && notEmpty(countText)) parts.add(countText);
-        if (options.showPower && notEmpty(powerSummary)) parts.add(powerSummary);
-        if (options.showNetwork && notEmpty(networkText)) parts.add(networkText);
+        for (Segment segment : segments(options, countText, powerSummary, networkText)) {
+            parts.add(segment.full);
+        }
         return String.join(" · ", parts);
+    }
+
+    private static String compactPower(String power) {
+        int cut = power.indexOf('·');
+        return cut > 0 ? power.substring(0, cut).trim() : power;
+    }
+
+    private static String compactNetwork(String network) {
+        int up = network.indexOf('↑');
+        String down = up > 0 ? network.substring(0, up).trim() : network;
+        return down.replace(" KB/s", "K").replace(" MB/s", "M");
     }
 
     static String formatSpeed(float rxKbps, float txKbps) {

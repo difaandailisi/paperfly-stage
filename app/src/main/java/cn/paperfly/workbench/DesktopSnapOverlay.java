@@ -40,6 +40,14 @@ final class DesktopSnapOverlay extends FrameLayout {
 
     boolean isShowing() { return showing; }
 
+    /** True only inside the actual picker panel, not the transparent full-scene area. */
+    boolean hitsPanel(float x, float y) {
+        if (!showing || getChildCount() == 0) return false;
+        View panel = getChildAt(0);
+        return x >= panel.getLeft() && x < panel.getRight()
+                && y >= panel.getTop() && y < panel.getBottom();
+    }
+
     void dismiss() {
         if (!showing) return;
         showing = false;

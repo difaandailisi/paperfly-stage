@@ -30,6 +30,9 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.ArrayList;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.IntFunction;
@@ -93,7 +96,7 @@ final class DesktopTaskbar extends FrameLayout {
     private DesktopStatusPreferences.Options statusOptions = DesktopStatusPreferences.Options.DEFAULT;
     private String networkText = "";
     private String countText = "桌面就绪", fullText = countText;
-    private int countWidth, fullWidth;
+    private List<DesktopStatusPreferences.Segment> statusSegments = new ArrayList<>();
     private final int miniLogoW, miniLogoH;
     private boolean trayActive;
     private ConnectivityManager connectivityManager;
@@ -126,7 +129,7 @@ final class DesktopTaskbar extends FrameLayout {
         miniLogoW = dp(18);
         miniLogoH = dp(16);
         leftZone = new LinearLayout(context);
-        leftZone.setGravity(Gravity.CENTER_HORIZONTAL);
+        leftZone.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
         leftZone.setOrientation(LinearLayout.VERTICAL);
         leftZone.setPadding(dp(6), dp(2), dp(6), 0);
         leftZone.setBackground(WorkbenchUi.touch(context, 0, 7));
@@ -143,7 +146,6 @@ final class DesktopTaskbar extends FrameLayout {
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         statusLp.topMargin = dp(3);
-        countWidth = fullWidth = textWidth(statusSub, countText);
         leftZone.addView(statusSub, statusLp);
         addView(leftZone, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP), Gravity.START | Gravity.CENTER_VERTICAL));
 
@@ -360,9 +362,10 @@ final class DesktopTaskbar extends FrameLayout {
         countText = lastStatusTotal <= 0 ? "桌面就绪"
                 : lastStatusVisible == 0 ? lastStatusTotal + " 窗已最小化"
                 : lastStatusVisible + " 窗可见";
+        statusSegments = DesktopStatusPreferences.segments(statusOptions, countText,
+                lastStatusPower == null ? "" : lastStatusPower, networkText);
         fullText = DesktopStatusPreferences.compose(statusOptions, countText,
                 lastStatusPower == null ? "" : lastStatusPower, networkText);
-        countWidth = fullWidth = textWidth(statusSub, fullText);
         leftZone.setContentDescription("开始菜单，"
                 + (fullText.isEmpty() ? "桌面就绪" : fullText) + "，点击打开");
         requestLayout();
@@ -536,14 +539,14 @@ final class DesktopTaskbar extends FrameLayout {
         int leftBudget = DesktopTaskbarLayout.leftBudget(totalW, rightW, margins,
                 fixedControlsW, taskSlotW, iconCount);
         int textBudget = leftBudget - 2 * dp(6);
-        DesktopTaskbarLayout.Status status = DesktopTaskbarLayout.status(textBudget, slotH - dp(2),
-                miniLogoW, miniLogoH, statusSub.getLineHeight(), fullWidth, !fullText.isEmpty());
-        boolean showLeft = status != DesktopTaskbarLayout.Status.HIDDEN;
+        boolean showLeft = DesktopTaskbarLayout.statusZoneVisible(textBudget, slotH - dp(2),
+                miniLogoW, miniLogoH, statusSub.getLineHeight());
         leftZone.setVisibility(showLeft ? VISIBLE : GONE);
         int leftW = 0;
         if (showLeft) {
-            statusSub.setVisibility(status == DesktopTaskbarLayout.Status.TITLE ? GONE : VISIBLE);
-            String text = status == DesktopTaskbarLayout.Status.FULL ? fullText : countText;
+            String text = DesktopTaskbarLayout.fitStatus(textBudget, statusSegments,
+                    candidate -> textWidth(statusSub, candidate));
+            statusSub.setVisibility(text.isEmpty() ? GONE : VISIBLE);
             if (!text.contentEquals(statusSub.getText())) statusSub.setText(text);
             leftZone.measure(MeasureSpec.makeMeasureSpec(leftBudget, MeasureSpec.AT_MOST), slotHSpec);
             leftW = leftZone.getMeasuredWidth();

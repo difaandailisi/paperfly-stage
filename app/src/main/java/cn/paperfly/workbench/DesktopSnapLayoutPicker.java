@@ -49,6 +49,9 @@ final class DesktopSnapLayoutPicker {
     /** Show either the top Snap bar (horizontal) or the maximize-button Snap flyout (grid). */
     static void show(DesktopSnapOverlay overlay, DesktopSession session, Window target,
                      boolean horizontal, Consumer<Slot> onPick) {
+        // Only offer templates whose every slot can actually be snapped at this size.
+        List<Template> templates = session.fittingTemplates();
+        if (templates.isEmpty()) return;
         Context c = overlay.getContext();
         List<Window> windows = session.snapshot();
         LinearLayout panel = new LinearLayout(c);
@@ -56,13 +59,13 @@ final class DesktopSnapLayoutPicker {
         panel.setBackground(WorkbenchUi.menuPanel(c, 22));
         panel.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
         int cellW = dp(c, CELL_W_DP), cellH = dp(c, CELL_H_DP);
-        int cols = horizontal ? SnapTemplate.TEMPLATES.length : 3;
+        int cols = horizontal ? templates.size() : Math.min(3, templates.size());
         if (horizontal) {
             HorizontalScrollView strip = new HorizontalScrollView(c);
             strip.setHorizontalScrollBarEnabled(false);
             LinearLayout row = new LinearLayout(c);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            for (Template template : SnapTemplate.TEMPLATES) {
+            for (Template template : templates) {
                 row.addView(templateCell(c, session, template, windows, target,
                         slot -> onPick.accept(slot)), new LinearLayout.LayoutParams(-2, -2));
             }
@@ -72,17 +75,19 @@ final class DesktopSnapLayoutPicker {
             LinearLayout grid = new LinearLayout(c);
             grid.setOrientation(LinearLayout.VERTICAL);
             grid.setGravity(Gravity.CENTER);
-            for (int r = 0; r < 3; r++) {
+            int rows = (templates.size() + 2) / 3;
+            for (int r = 0; r < rows; r++) {
                 LinearLayout line = new LinearLayout(c);
                 line.setGravity(Gravity.CENTER);
-                int end = Math.min(r * 3 + 3, SnapTemplate.TEMPLATES.length);
-                for (int i = r * 3; i < end; i++) {
-                    Template template = SnapTemplate.TEMPLATES[i];
+                int start = r * 3;
+                int end = Math.min(start + 3, templates.size());
+                for (int i = start; i < end; i++) {
+                    Template template = templates.get(i);
                     line.addView(templateCell(c, session, template, windows, target,
                             slot -> onPick.accept(slot)), new LinearLayout.LayoutParams(-2, -2));
                 }
                 grid.addView(line, new LinearLayout.LayoutParams(-1, -2));
-                if (r < 2) WorkbenchUi.space(grid, 6);
+                if (r < rows - 1) WorkbenchUi.space(grid, 6);
             }
             panel.addView(grid, new LinearLayout.LayoutParams(-1, -2));
         }

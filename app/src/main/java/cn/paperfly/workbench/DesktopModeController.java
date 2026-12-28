@@ -68,7 +68,8 @@ final class DesktopModeController implements StageModeController {
         void add();
         default void desktopMenu(Window window, View anchor) {}
         default void rememberRatio(Window window) {}
-        default void snapLayoutPicker(Window window, View anchor, boolean horizontal) {}
+        /** Show the maximize-button flyout; true only if the surface actually appeared. */
+        default boolean snapLayoutPicker(Window window, View anchor, boolean horizontal) { return false; }
         /** True only while the non-modal snap surface is actually visible. */
         default boolean snapPickerShowing() { return false; }
         default boolean snapPickerEnabled() { return true; }
@@ -309,7 +310,17 @@ final class DesktopModeController implements StageModeController {
     /** Called when the non-modal snap surface is dismissed so caption top bars clear. */
     void resetSnapTopBar() {
         for (int i = 0, n = frameList.size(); i < n; i++) {
+            frameList.get(i).flyoutGesture = false;
             frameList.get(i).setTopBar(false);
+        }
+        // A flyout can be dismissed by an outside tap before its originating ACTION_UP
+        // reaches the caption frame. Release that orphaned gesture here too, otherwise
+        // the sticky pressed frame swallows every later ACTION_DOWN until restart.
+        if (pressed != null && pressed.flyoutGesture) {
+            pressed.removeCallbacks(pressed.maxLongPress);
+            pressed.flyoutGesture = false;
+            pressed.hit = Hit.NONE;
+            pressed = null;
         }
     }
 
@@ -517,6 +528,8 @@ final class DesktopModeController implements StageModeController {
         private int slop;
         private DesktopSession.Snap snapBefore = DesktopSession.Snap.NONE;
         private boolean topBarShown;
+        /** Only the maximize-button flyout takes over the gesture; the top Snap bar never does. */
+        private boolean flyoutGesture;
         private final Runnable maxLongPress;
         private float veilAlpha;
         private boolean veilTarget;
@@ -529,7 +542,7 @@ final class DesktopModeController implements StageModeController {
                 if (pressed != this || host.snapPickerShowing() || window.minimized) return;
                 hit = Hit.NONE;
                 invalidate();
-                host.snapLayoutPicker(window, this, false);
+                flyoutGesture = host.snapLayoutPicker(window, this, false);
             };
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
@@ -592,6 +605,7 @@ final class DesktopModeController implements StageModeController {
 
         void clear() {
             removeCallbacks(maxLongPress);
+            flyoutGesture = false;
             hit = Hit.NONE;
             resizeEdges = DesktopSession.EDGE_NONE;
             lastTap = 0;
@@ -612,10 +626,11 @@ final class DesktopModeController implements StageModeController {
         private boolean shouldShowTopBar() {
             if (!host.snapPickerEnabled() || desktop.preview() != DesktopSession.Snap.NONE) return false;
             float windowTop = window.top - desktop.titleHeight();
-            // Keep the trigger band as small as the original edge zones (24dp): the
-            // window title bar must actually reach the top, not merely approach it.
+            // Hysteresis: enter at 24dp, leave only past 40dp. Rebuilding the nine-template
+            // picker on every frame near a single threshold caused visible drag jank.
+            float band = (topBarShown ? 40f : 24f) * dp;
             return DesktopSnapTrigger.reservesTopCenter(window.left, window.width, windowTop,
-                    getWidth(), 24 * dp);
+                    getWidth(), band);
         }
 
         void setVeilTarget(boolean visible, boolean instant) {
@@ -676,6 +691,7 @@ final class DesktopModeController implements StageModeController {
                 if (target == Hit.NONE) return false;
                 if (pressed != null) return true;
                 pressed = this;
+                flyoutGesture = false;
                 hit = target;
                 snapBefore = desktop.snapped(window);
                 // A stale topBarShown from a previous unchosen picker would skip
@@ -702,7 +718,20 @@ final class DesktopModeController implements StageModeController {
             float dx = x - startX, dy = y - startY;
             boolean dragged = dx * dx + dy * dy > slop * slop;
             if (dragged && hit == Hit.MAXIMIZE) removeCallbacks(maxLongPress);
-            if (host.snapPickerShowing()) return true;
+            // Only the maximize-button flyout consumes the gesture. The top Snap bar
+            // is a non-modal preview that follows the drag and must never freeze it.
+            // Releasing the gesture must still clear pressed: leaving it set makes the
+            // next ACTION_DOWN on any frame return true without handling the touch.
+            if (flyoutGesture) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    removeCallbacks(maxLongPress);
+                    flyoutGesture = false;
+                    hit = Hit.NONE;
+                    pressed = null;
+                    invalidate();
+                }
+                return true;
+            }
             if (dragged && !desktop.moving()) {
                 lastTap = 0;
                 if (hit == Hit.MOVE || hit == Hit.MENU) {
@@ -720,6 +749,7 @@ final class DesktopModeController implements StageModeController {
                 invalidate();
             } else if (action == MotionEvent.ACTION_UP) {
                 removeCallbacks(maxLongPress);
+                flyoutGesture = false;
                 Hit target = hit;
                 hit = Hit.NONE;
                 pressed = null;

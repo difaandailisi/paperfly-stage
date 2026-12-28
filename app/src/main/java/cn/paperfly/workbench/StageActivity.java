@@ -1054,8 +1054,9 @@ public final class StageActivity extends Activity {
                         changed->{if(changed)commitDesktopChange(target.id,true);else drawDesktopWindows();});
                 showWorkbenchDialog(desktopWindowMenu);
             }
-            public void snapLayoutPicker(DesktopSession.Window target,View anchor,boolean horizontal){
+            public boolean snapLayoutPicker(DesktopSession.Window target,View anchor,boolean horizontal){
                 showSnapLayoutPicker(target,horizontal);
+                return desktopSnapOverlay!=null&&desktopSnapOverlay.isShowing();
             }
             public boolean snapPickerShowing(){return desktopSnapOverlay!=null&&desktopSnapOverlay.isShowing();}
             public boolean snapPickerEnabled(){return desktop.pickerEnabled();}
@@ -1150,6 +1151,12 @@ public final class StageActivity extends Activity {
             return insets;
         });
         scene.setOnTouchListener((v,e)->{
+            // Dismiss the non-modal Snap bar before child dispatch when the touch is
+            // outside its panel. Otherwise the transparent full-scene overlay claims
+            // the first ACTION_DOWN and the user's drag back from the top is lost.
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN
+                    &&desktopSnapOverlay!=null&&desktopSnapOverlay.isShowing()
+                    &&!desktopSnapOverlay.hitsPanel(e.getX(),e.getY()))dismissSnapOverlay();
             if(floatingControlsMode()||railHidden()||oneStepMode())return false;
             AppWindow fallback=null;
             if(e.getActionMasked()==MotionEvent.ACTION_DOWN){

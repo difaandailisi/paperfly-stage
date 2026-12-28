@@ -80,4 +80,36 @@ public final class DesktopTaskbarLayoutTest {
             assertEquals(leftEnd, centerLeft(true, width, leftEnd, rightStart, cw, 12));
         }
     }
+
+    private static final String COUNT_TEXT = "1 窗可见";
+    private static final String POWER_TEXT = "-0.3W · 17.0°C";
+    private static final String NETWORK_TEXT = "↓12 KB/s ↑4 KB/s";
+    private static final java.util.function.ToIntFunction<String> MEASURE = s -> s.length() * 8;
+
+    private static String fit(DesktopStatusPreferences.Options options, int budget) {
+        return fitStatus(budget, DesktopStatusPreferences.segments(options, COUNT_TEXT, POWER_TEXT, NETWORK_TEXT), MEASURE);
+    }
+
+    @Test public void allThreeOnDegradesPiecewiseInsteadOfGoingBlank() {
+        DesktopStatusPreferences.Options all = new DesktopStatusPreferences.Options(true, true, true);
+        // Portrait phone: all three full strings need 328px; narrow budgets still keep data.
+        assertEquals(COUNT_TEXT, fit(all, 70));
+        assertEquals(COUNT_TEXT, fit(all, 40));
+        assertEquals("", fit(all, 20));
+        assertEquals(COUNT_TEXT + " · -0.3W", fit(all, 104));
+        assertEquals(COUNT_TEXT + " · -0.3W · ↓12K", fit(all, 160));
+        assertEquals(COUNT_TEXT + " · " + POWER_TEXT + " · " + NETWORK_TEXT, fit(all, 328));
+        assertTrue(statusZoneVisible(40, 82, 40, 35, 26));
+        assertFalse(statusZoneVisible(39, 82, 40, 35, 26));
+        assertFalse(statusZoneVisible(40, 60, 40, 35, 26));
+    }
+
+    @Test public void eachSingleToggleShowsItsOwnFieldOnNarrowBars() {
+        assertEquals(COUNT_TEXT, fit(new DesktopStatusPreferences.Options(true, false, false), 40));
+        assertEquals("-0.3W", fit(new DesktopStatusPreferences.Options(false, true, false), 40));
+        assertEquals(POWER_TEXT, fit(new DesktopStatusPreferences.Options(false, true, false), 112));
+        assertEquals("↓12K", fit(new DesktopStatusPreferences.Options(false, false, true), 32));
+        assertEquals(NETWORK_TEXT, fit(new DesktopStatusPreferences.Options(false, false, true), 128));
+        assertEquals("", fit(new DesktopStatusPreferences.Options(false, false, false), 328));
+    }
 }

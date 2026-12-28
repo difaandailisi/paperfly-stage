@@ -50,4 +50,17 @@ public final class DesktopStatusPreferencesTest {
         assertEquals("↓1.5 MB/s ↑0 KB/s", DesktopStatusPreferences.formatSpeed(1536f, 0f));
         assertEquals("", DesktopStatusPreferences.formatSpeed(-1, -1));
     }
+
+    @Test public void segmentsCarryCompactFallbacksInPriorityOrder() {
+        java.util.List<DesktopStatusPreferences.Segment> segments =
+                DesktopStatusPreferences.segments(new DesktopStatusPreferences.Options(true, true, true),
+                        "1 窗可见", "-0.3W · 17.0°C", "↓12 KB/s ↑4 KB/s");
+        assertEquals(3, segments.size());
+        assertEquals("1 窗可见", segments.get(0).full);
+        assertEquals("1 窗可见", segments.get(0).compact);
+        assertEquals("-0.3W · 17.0°C", segments.get(1).full);
+        assertEquals("-0.3W", segments.get(1).compact);
+        assertEquals("↓12 KB/s ↑4 KB/s", segments.get(2).full);
+        assertEquals("↓12K", segments.get(2).compact);
+    }
 }

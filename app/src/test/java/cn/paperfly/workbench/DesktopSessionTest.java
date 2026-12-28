@@ -806,4 +806,49 @@ public final class DesktopSessionTest {
         }
         desk.cancel();
     }
+
+    @Test public void portraitPhoneDisablesSnapEntryAndLandscapeRestoresIt() {
+        desk.pickerEnabled(true);
+        desk.edgeSnapEnabled(true);
+        // 788x1618 @ 350dpi: a portrait phone cannot host two readable columns.
+        desk.viewport(788, 1618, 2.1875f);
+        assertFalse(desk.snapEntryEnabled());
+        assertFalse(desk.pickerEnabled());
+        assertFalse(desk.snapTo(a, DesktopSession.Snap.LEFT));
+        assertFalse(desk.snapTo(a, DesktopSession.Snap.QUAD_TL));
+        assertFalse(desk.snapTo(a, DesktopSession.Snap.THIRD_LEFT));
+        // Drag to top centre falls back to maximize rather than a dead picker.
+        desk.begin(a, false, 300, 200);
+        desk.drag(394, 5);
+        assertEquals(DesktopSession.Snap.FULL, desk.preview());
+        desk.commit(394, 5);
+        assertTrue(desk.fillsWorkArea(a));
+
+        // Fold/rotate to a wide workspace: the same persisted preference takes effect.
+        desk.viewport(1618, 788, 2.1875f);
+        assertTrue(desk.snapEntryEnabled());
+        assertTrue(desk.pickerEnabled());
+        assertTrue(desk.snapTo(a, DesktopSession.Snap.LEFT));
+        assertEquals(DesktopSession.Snap.LEFT, desk.snapped(a));
+
+        // Fold back: an existing snap degrades to full work area instead of a sliver.
+        desk.viewport(788, 1618, 2.1875f);
+        assertFalse(desk.pickerEnabled());
+        assertTrue(desk.fillsWorkArea(a));
+        assertFalse(desk.canResize(a));
+    }
+
+    @Test public void everyOfferedTemplateSlotIsAcceptedBySnapTo() {
+        desk.pickerEnabled(true);
+        for (cn.paperfly.workbench.model.SnapTemplate.Template template : desk.fittingTemplates()) {
+            for (cn.paperfly.workbench.model.SnapTemplate.Slot slot : template.slots) {
+                DesktopSession.Snap snap = DesktopSnapLayoutPicker.snapFor(slot);
+                assertNotEquals("template slot must map to a Snap: " + slot.id,
+                        DesktopSession.Snap.NONE, snap);
+                assertTrue("offered slot must be snappable: " + template.id + "/" + slot.id,
+                        desk.snapTo(a, snap));
+                assertSame(snap, desk.snapped(a));
+            }
+        }
+    }
 }

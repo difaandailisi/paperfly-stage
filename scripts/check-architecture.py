@@ -231,11 +231,20 @@ if not intervals or min(intervals) < 2000:
 # Snap picker visibility must have a single source of truth: the actual overlay.
 # A mirrored boolean in Frame could be left set when showSnapLayoutPicker bails out,
 # swallowing ACTION_UP and leaving pressed != null until the process is restarted.
+# Conversely, the top Snap bar is a non-modal preview that follows the drag; only
+# the maximize-button flyout (snapLayoutPicker returning true) may take over the gesture.
 controller_code = sources.get(Path('DesktopModeController.java'), '')
 if re.search(r'\bpickerShown\b', controller_code):
     errors.append('DesktopModeController.java: snap picker visibility must query host.snapPickerShowing(), not a mirrored boolean')
 if 'snapPickerShowing()' not in controller_code:
     errors.append('DesktopModeController.java: host.snapPickerShowing() contract missing')
+if re.search(r'if\s*\(\s*host\.snapPickerShowing\(\)\s*\)\s*return\s+true\s*;', controller_code):
+    errors.append('DesktopModeController.java: top Snap bar must not consume drag events; gate on flyoutGesture')
+if 'if (flyoutGesture) {' not in controller_code:
+    errors.append('DesktopModeController.java: only the maximize-button flyout may consume the gesture')
+if 'if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)' not in controller_code \
+        or 'pressed = null;' not in controller_code:
+    errors.append('DesktopModeController.java: flyout gesture must release pressed on ACTION_UP/CANCEL')
 
 from public_hygiene import check_repo as check_public_hygiene
 errors.extend(check_public_hygiene(Path(__file__).resolve().parents[1]))

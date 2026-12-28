@@ -1,5 +1,8 @@
 package cn.paperfly.workbench;
 
+import java.util.List;
+import java.util.function.ToIntFunction;
+
 /** Space for the optional PC status, in measured pixels on the current output. */
 final class DesktopTaskbarLayout {
     static final int COMPACT_BUTTON_DP = 31;
@@ -34,6 +37,41 @@ final class DesktopTaskbarLayout {
         if (titleWidth > available || titleHeight > height) return Status.HIDDEN;
         if (!showText || titleHeight + subtitleHeight > height || textWidth > available) return Status.TITLE;
         return Status.FULL;
+    }
+
+    /** Whether the Start icon and one status line fit vertically in the given budget. */
+    static boolean statusZoneVisible(int available, int height, int titleWidth, int titleHeight,
+                                     int subtitleHeight) {
+        return titleWidth <= available && titleHeight <= height
+                && titleHeight + subtitleHeight <= height;
+    }
+
+    /**
+     * Fit status segments in priority order: keep each field's full text when it
+     * fits, compact it when tight, and drop only the fields that cannot fit.
+     * Never hides the whole line just because one optional field is too wide.
+     */
+    static String fitStatus(int available, List<DesktopStatusPreferences.Segment> segments,
+                            ToIntFunction<String> measure) {
+        if (available <= 0 || segments == null || measure == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (DesktopStatusPreferences.Segment segment : segments) {
+            String chosen = null;
+            if (segment.full != null && !segment.full.isEmpty()) {
+                String candidate = out.length() == 0 ? segment.full : out + " · " + segment.full;
+                if (measure.applyAsInt(candidate) <= available) chosen = candidate;
+            }
+            if (chosen == null && segment.compact != null && !segment.compact.isEmpty()
+                    && !segment.compact.equals(segment.full)) {
+                String candidate = out.length() == 0 ? segment.compact : out + " · " + segment.compact;
+                if (measure.applyAsInt(candidate) <= available) chosen = candidate;
+            }
+            if (chosen != null) {
+                out.setLength(0);
+                out.append(chosen);
+            }
+        }
+        return out.toString();
     }
 
     // Keep the task buttons reachable before granting space to power and temperature.
